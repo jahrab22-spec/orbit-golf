@@ -20,6 +20,9 @@
     BOUNDS: [-10, -70, 370, 700],
     SKIM: 12,                // near-miss band beyond a body's crash radius
     PICK_R: 15,              // pickup reach, comet radius included
+    KEY_R: 16,               // key reach
+    BOOST_R: 17,             // boost ring reach
+    GATE_W: 3,               // half thickness of a laser gate
     WORM_R: 16,
     SOFT2: 64
   };
@@ -49,7 +52,7 @@
   function build(def) {
     const w = {
       def, tee: def.tee.slice(), bodies: [], solid: [], pull: [], moving: [], pulsars: [],
-      fields: [], nebulae: [], pads: [], worms: [], arcs: [], picks: [], goal: null
+      fields: [], nebulae: [], pads: [], keys: [], gates: [], boosts: [], worms: [], arcs: [], picks: [], goal: null
     };
     (def.bodies || []).forEach(d => w.bodies.push(mkBody(d)));
     (def.belts || []).forEach((bt, bi) => {
@@ -94,6 +97,11 @@
       });
     });
     (def.picks || []).forEach(p => w.picks.push({ x: p[0], y: p[1] }));
+    // keys [x, y, id] switch off every laser gate [x0, y0, x1, y1, id] of the same id, for the rest of that shot
+    (def.keys || []).forEach(k => w.keys.push({ x: k[0], y: k[1], id: k[2] || 0 }));
+    (def.gates || []).forEach(g => w.gates.push({ x0: g[0], y0: g[1], x1: g[2], y1: g[3], id: g[4] || 0 }));
+    // boost rings [x, y, direction in degrees, speed added]: fly through one and it flings you its way, once a shot
+    (def.boosts || []).forEach(b => w.boosts.push({ x: b[0], y: b[1], a: (b[2] || 0) * DEG, s: b[3] || 220 }));
     w.isMoving = w.moving.length > 0 || w.pulsars.length > 0 || w.arcs.some(a => a.spin);
     setTime(w, 0);
     return w;
@@ -163,6 +171,7 @@
     this.got = 0; this.npick = 0;
     this.skim = 0; this.band = 0; this.skimmed = 0;
     this.inWorm = null; this.inField = 0; this.inNeb = 0; this.bounces = 0;
+    this.keys = 0; this.boosted = 0; this.warps = 0;
     setTime(w, tick0 * K.DT);
     accel(w, this.x, this.y);
     this.ax = A[0]; this.ay = A[1];
@@ -241,6 +250,40 @@
       }
     }
 
+    // laser gates: deadly until their key is caught
+    const Gt = w.gates;
+    for (let i = 0; i < Gt.length; i++) {
+      const p = Gt[i];
+      if (this.keys & (1 << p.id)) continue;
+      const sx = p.x1 - p.x0, sy = p.y1 - p.y0, l2 = sx * sx + sy * sy || 1;
+      let t = ((x - p.x0) * sx + (y - p.y0) * sy) / l2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = x - (p.x0 + sx * t), ey = y - (p.y0 + sy * t), rr = K.GATE_W + cr;
+      if (ex * ex + ey * ey < rr * rr) { this.end = 'zap'; this.hit = p; return; }
+    }
+
+    // keys
+    const Ky = w.keys;
+    for (let i = 0; i < Ky.length; i++) {
+      const k = Ky[i], bit = 1 << k.id;
+      if (this.keys & bit) continue;
+      dx = x - k.x; dy = y - k.y;
+      if (dx * dx + dy * dy < K.KEY_R * K.KEY_R) { this.keys |= bit; if (ev) ev.push({ e: 'key', k }); }
+    }
+
+    // boost rings
+    const Bo = w.boosts;
+    for (let i = 0; i < Bo.length; i++) {
+      const b = Bo[i], bit = 1 << i;
+      if (this.boosted & bit) continue;
+      dx = x - b.x; dy = y - b.y;
+      if (dx * dx + dy * dy < K.BOOST_R * K.BOOST_R) {
+        this.boosted |= bit;
+        this.vx += Math.cos(b.a) * b.s; this.vy += Math.sin(b.a) * b.s;
+        if (ev) ev.push({ e: 'boost', b });
+      }
+    }
+
     // shield arcs
     const R = w.arcs;
     for (let i = 0; i < R.length; i++) {
@@ -274,7 +317,7 @@
         dx = x - p.x; dy = y - p.y;
         if (dx * dx + dy * dy < K.WORM_R * K.WORM_R) {
           this.x = x = p.to.x + dx; this.y = y = p.to.y + dy;
-          this.inWorm = p.to;
+          this.inWorm = p.to; this.warps++;
           accel(w, x, y); this.ax = A[0]; this.ay = A[1];
           if (ev) ev.push({ e: 'worm', from: p, to: p.to });
           break;

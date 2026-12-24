@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>Orbit Golf</title>
-<meta name="claude:search" content="Orbit Golf is a one-thumb space golf game: drag back and release to fling a glowing comet through gravity wells, around planets and suns, through wormholes and off repulsor fields into a black hole, in one shot. Thirty hand-made courses with three stars each, a shared Daily Course with a copyable result, and unlockable comet trails. A physics slingshot puzzle in the spirit of mini golf and orbital mechanics games.">
+<meta name="claude:search" content="Orbit Golf is a one-thumb space golf game: drag back and release to fling a glowing comet through gravity wells, around planets and suns, through wormholes and off repulsor fields into a black hole, in one shot. A hundred courses in thirteen galaxies with three stars each, an endless Voyage mode, a shared Daily Course with a copyable result, and unlockable comet trails. A physics slingshot puzzle in the spirit of mini golf and orbital mechanics games.">
 <meta name="theme-color" content="#07071a">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +20,7 @@ button:focus-visible{outline:3px solid var(--cy);outline-offset:3px}
 svg{display:block}
 
 .screen{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 18px);overflow-y:auto;touch-action:pan-y;background:radial-gradient(120% 70% at 50% 40%,rgba(7,7,26,0) 0,rgba(7,7,26,.55) 70%)}
-#s-levels,#s-trails,#s-daily{background:rgba(6,6,22,.88)}
+#s-levels,#s-trails,#s-daily,#s-voyage{background:rgba(6,6,22,.88)}
 .wrap{width:100%;max-width:440px;display:flex;flex-direction:column;align-items:center;flex:1}
 
 /* title */
@@ -128,6 +128,14 @@ svg{display:block}
 
 #toast{position:fixed;left:0;right:0;margin:0 auto;top:calc(env(safe-area-inset-top) + 70px);padding:10px 18px;border-radius:14px;background:rgba(255,181,71,.95);color:#2a1300;font-weight:700;pointer-events:none;animation:pop .3s cubic-bezier(.2,1.6,.4,1);max-width:92vw;width:max-content;text-align:center}
 #loading{position:fixed;inset:0;display:grid;place-items:center;font-size:20px;color:var(--dim);pointer-events:none}
+#vy-wait{position:fixed;left:50%;top:44%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;text-shadow:0 3px 12px #000}
+#vy-wait b{display:block;font-size:24px;animation:breatheT 1.2s ease-in-out infinite}
+#vy-wait span{color:var(--dim)}
+@keyframes breatheT{50%{opacity:.45}}
+.btn.voy{min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;border-color:rgba(179,136,255,.7);background:linear-gradient(90deg,rgba(120,80,255,.22),rgba(60,200,255,.18));box-shadow:0 0 18px rgba(140,110,255,.2)}
+.btn.voy .vy-t{font-size:20px;font-weight:700;line-height:1.1}
+.btn.voy small{font-size:13px;color:var(--dim);font-weight:500}
+#hud-sub .lives{color:#ff7aa8;letter-spacing:1px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -151,6 +159,7 @@ svg{display:block}
     </div>
     <div class="menu">
       <button id="b-play" class="big">Play<small id="b-play-sub">Course 1</small></button>
+      <button id="b-voyage" class="btn voy"><span class="vy-t">Voyage</span><small id="b-voyage-sub">Endless courses, 3 lives</small></button>
       <div class="row">
         <button id="b-levels" class="btn">Courses</button>
         <button id="b-daily" class="btn gold">Daily</button>
@@ -186,6 +195,31 @@ svg{display:block}
   </div>
 </section>
 
+<section id="s-voyage" class="screen" hidden>
+  <div class="wrap">
+    <div class="top">
+      <button class="icon b-back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>Voyage</h2>
+      <span class="pill">Best <span id="v-best">0</span></span>
+    </div>
+    <div class="card" id="v-over" hidden>
+      <p>Voyage over</p>
+      <h3 id="v-score"></h3>
+      <p id="v-detail"></p>
+    </div>
+    <div class="card">
+      <h3>How far can you fly?</h3>
+      <p>Every course is brand new, made for this run. You have 3 lives: a miss costs one, and a 3-star shot wins one back. Courses get harder, and new toys join as you go. No Star Sight out here.</p>
+    </div>
+    <div class="menu" style="margin-top:0">
+      <button id="v-play" class="big">Start a voyage</button>
+      <button id="v-resume" class="btn" hidden>Continue this voyage</button>
+      <button id="v-copy" class="btn gold" hidden>Copy result</button>
+      <textarea id="v-box" class="copybox" rows="3" readonly hidden></textarea>
+      <p id="v-copymsg" style="margin:0;color:var(--dim);text-align:center" hidden></p>
+    </div>
+  </div>
+</section>
 <section id="s-daily" class="screen" hidden>
   <div class="wrap">
     <div class="top">
@@ -227,8 +261,11 @@ svg{display:block}
 
 <div id="toast" hidden></div>
 <div id="loading">Loading</div>
+<div id="vy-wait" hidden><b>Charting a new course</b><span>Voyage</span></div>
 
 <script src="physics.js"></script>
+<script src="forge.js"></script>
+<script src="levels2.js"></script>
 <script src="levels.js"></script>
 <script src="daily.js"></script>
 <script src="audio.js"></script>

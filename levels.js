@@ -1,4 +1,4 @@
-/* Orbit Golf: the 30 hand-made courses.
+/* Orbit Golf: the hand-made courses (1 to 36), joined with the forged ones from levels2.js (37 to 100).
    Course is 360 x 640, y down. Angles in degrees, orbit speeds (w) in radians per second.
    Body kinds: planet (pulls, solid), sun (pulls hard, burns inside its glow), moon (small, usually orbits),
    rocks [x, y, r, mv] (no pull), belts (rings of rocks), fields (repulsors), worms (wormhole pairs),
@@ -6,10 +6,10 @@
    Jelly Nebula adds: jelly (round moon that bounces you), pads [x0, y0, x1, y1, r, bounce] (flat jelly walls),
    nebulae { x, y, r, d } (gas that slows you), pulsar (gravity that throbs; pw speed, pp phase). Every course is checked by tools/solve.js. */
 (function (root, factory) {
-  const api = factory();
+  const api = factory(root.OGLevels2 || (typeof require === 'function' ? require('./levels2.js') : null));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OGLevels = api;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (more) {
   'use strict';
 
   function wall(y, x0, x1, r, step) {
@@ -326,6 +326,11 @@
   ];
 
   const SIZES = [8, 8, 8, 6, 6];   // courses per galaxy
+  if (more) {   // courses 37 to 100: the forged galaxies (levels2.js)
+    worlds.push(...more.worlds);
+    levels.push(...more.levels);
+    SIZES.push(...more.sizes);
+  }
   levels.forEach((l, i) => {
     l.id = i + 1;
     let w = 0, n = i;

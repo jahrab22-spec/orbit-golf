@@ -1,7 +1,7 @@
 /* Orbit Golf: rendering, input, menus and game flow. The physics lives in physics.js. */
 (function () {
   'use strict';
-  const P = window.OGPhys, K = P.K, DY = window.OGDaily, AU = window.OGAudio;
+  const P = window.OGPhys, K = P.K, DY = window.OGDaily, AU = window.OGAudio, FG = window.OGForge;
   const LEVELS = window.OGLevels.levels, WORLDS = window.OGLevels.worlds;
   const $ = id => document.getElementById(id);
   const TAU = Math.PI * 2;
@@ -29,7 +29,7 @@
   // ---------------------------------------------------------------- save
   const SAVE_KEY = 'orbit-golf-v1';
   const SIGHT_MAX = 3;   // Star Sight hints you can hold at once
-  const save = { stars: {}, trail: 'ion', muted: false, daily: null, dailyWins: 0, tut: false, sight: SIGHT_MAX, cons: [] };
+  const save = { stars: {}, trail: 'ion', muted: false, daily: null, dailyWins: 0, tut: false, sight: SIGHT_MAX, cons: [], voyage: null };
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
     if (s && typeof s === 'object') Object.assign(save, s);
@@ -37,6 +37,7 @@
   if (!save.stars || typeof save.stars !== 'object') save.stars = {};
   if (typeof save.sight !== 'number' || !(save.sight >= 0)) save.sight = SIGHT_MAX;
   if (!Array.isArray(save.cons)) save.cons = [];
+  if (!save.voyage || typeof save.voyage !== 'object') save.voyage = { best: 0, bestStars: 0, runs: 0 };
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ } }
   function totalStars() { let n = 0; for (const k in save.stars) n += save.stars[k] | 0; return n; }
   function galaxyLevels(wi) { return LEVELS.filter(l => l.world === wi); }
@@ -48,11 +49,19 @@
   // Each galaxy's courses are the stars of a constellation (points in a 100 x 64 box, one per course, in order).
   // Three stars on every course of a galaxy lights the whole figure and unlocks its trail.
   const CONST = [
-    { name: 'The Comet', pts: [[8, 56], [20, 50], [32, 43], [45, 37], [58, 31], [71, 27], [86, 21], [77, 9]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 5]] },
+    { name: 'The Comet', pts: [[6, 58], [20, 50], [32, 43], [45, 37], [58, 31], [71, 27], [86, 21], [77, 9]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 5]] },
     { name: 'The Phoenix', pts: [[50, 60], [50, 45], [29, 37], [8, 20], [50, 30], [92, 20], [71, 37], [50, 12]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 1], [4, 7], [1, 4]] },
-    { name: 'The Keyhole', pts: [[50, 60], [50, 46], [36, 38], [31, 22], [43, 9], [57, 9], [69, 22], [64, 38]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 1]] },
+    { name: 'The Keyhole', pts: [[50, 62], [50, 46], [36, 38], [31, 22], [43, 9], [57, 9], [69, 22], [64, 38]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 1]] },
     { name: 'The Kite', pts: [[30, 58], [44, 48], [50, 30], [27, 22], [52, 6], [74, 20]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 2]] },
-    { name: 'The Jellyfish', pts: [[26, 30], [50, 10], [74, 30], [36, 50], [50, 60], [64, 50]], lines: [[0, 1], [1, 2], [2, 0], [0, 3], [3, 4], [4, 5], [5, 2]] }
+    { name: 'The Jellyfish', pts: [[26, 30], [50, 10], [74, 30], [36, 50], [50, 60], [64, 50]], lines: [[0, 1], [1, 2], [2, 0], [0, 3], [3, 4], [4, 5], [5, 2]] },
+    { name: 'The Padlock', pts: [[30, 32], [36, 16], [50, 7], [64, 16], [70, 32], [70, 58], [30, 58], [50, 45]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0], [0, 4]] },
+    { name: 'The Arrow', pts: [[6, 58], [20, 50], [34, 42], [48, 34], [62, 26], [88, 10], [62, 6], [84, 38]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [5, 7]] },
+    { name: 'The Twins', pts: [[30, 8], [30, 28], [20, 58], [40, 58], [70, 8], [70, 28], [60, 58], [80, 58]], lines: [[0, 1], [1, 2], [1, 3], [4, 5], [5, 6], [5, 7], [1, 5]] },
+    { name: 'The Serpent', pts: [[8, 52], [22, 60], [38, 52], [34, 36], [50, 26], [66, 32], [78, 18], [93, 10]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7]] },
+    { name: 'The Whale', pts: [[10, 34], [24, 22], [48, 16], [72, 22], [84, 36], [68, 48], [38, 48], [94, 16]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0], [4, 7]] },
+    { name: 'The Clock', pts: [[50, 4], [80, 16], [80, 48], [50, 60], [20, 48], [20, 16], [50, 32], [66, 22]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 0], [6, 0], [6, 7]] },
+    { name: 'The Owl', pts: [[28, 8], [42, 20], [58, 20], [72, 8], [72, 40], [50, 58], [28, 40], [50, 36]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0], [1, 7], [7, 2]] },
+    { name: 'The Crown', pts: [[14, 54], [12, 22], [32, 38], [50, 8], [68, 38], [88, 22], [86, 54], [50, 54]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 0]] }
   ];
 
   // ---------------------------------------------------------------- trails
@@ -68,7 +77,15 @@
     { id: 'phoenix', name: 'Phoenix', con: 1, stops: [[255, 255, 210], [255, 160, 50], [255, 50, 110]] },
     { id: 'void', name: 'Void', con: 2, stops: [[210, 255, 255], [130, 80, 255], [40, 10, 90]] },
     { id: 'kite', name: 'Skylark', con: 3, stops: [[255, 250, 220], [120, 230, 255], [255, 120, 200]] },
-    { id: 'jelly', name: 'Jellyfish', con: 4, stops: [[235, 255, 250], [110, 255, 220], [255, 100, 220]] }
+    { id: 'jelly', name: 'Jellyfish', con: 4, stops: [[235, 255, 250], [110, 255, 220], [255, 100, 220]] },
+    { id: 'laser', name: 'Laser', con: 5, stops: [[255, 240, 245], [255, 92, 120], [150, 20, 70]] },
+    { id: 'tailwind', name: 'Tailwind', con: 6, stops: [[235, 255, 250], [120, 255, 200], [40, 140, 255]] },
+    { id: 'binary', name: 'Binary', con: 7, stops: [[255, 255, 220], [255, 170, 60], [120, 200, 255]] },
+    { id: 'portal', name: 'Portal', con: 8, stops: [[240, 230, 255], [179, 136, 255], [110, 243, 255]] },
+    { id: 'bubblegum', name: 'Bubblegum', con: 9, stops: [[255, 240, 250], [255, 120, 220], [120, 200, 255]] },
+    { id: 'brass', name: 'Brass', con: 10, stops: [[255, 245, 215], [230, 180, 90], [140, 90, 40]] },
+    { id: 'riddle', name: 'Riddle', con: 11, stops: [[230, 255, 230], [160, 120, 255], [60, 220, 160]] },
+    { id: 'crown', name: 'Crown', con: 12, stops: [[255, 255, 240], [255, 215, 90], [255, 70, 70]] }
   ];
   const trailById = id => TRAILS.find(t => t.id === id) || TRAILS[0];
   const trailOpen = t => (t.con != null ? conDone(t.con) : t.daily ? (save.dailyWins | 0) > 0 : totalStars() >= t.need);
@@ -100,11 +117,20 @@
     { top: '#2c0f1d', mid: '#170a1b', bot: '#07040a', neb: ['175,60,40', '150,40,90', '140,85,20', '120,30,70', '170,95,40'], dens: 0.9 },
     { top: '#09243a', mid: '#08132b', bot: '#03060f', neb: ['20,140,140', '140,40,150', '30,80,170', '90,40,150', '20,130,100'], dens: 1 },
     { top: '#0b0f2e', mid: '#060818', bot: '#020309', neb: ['40,60,150', '60,40,120', '20,90,130', '30,40,110', '70,60,160'], dens: 1.8 },
-    { top: '#2a1040', mid: '#150a2e', bot: '#06040f', neb: ['210,60,170', '40,200,175', '120,70,230', '40,150,210', '235,90,150'], dens: 1.1 }
+    { top: '#2a1040', mid: '#150a2e', bot: '#06040f', neb: ['210,60,170', '40,200,175', '120,70,230', '40,150,210', '235,90,150'], dens: 1.1 },
+    { top: '#2c0b22', mid: '#150818', bot: '#050309', neb: ['200,40,90', '140,30,120', '220,70,70', '90,30,130', '180,50,110'], dens: 1 },
+    { top: '#06292b', mid: '#071a21', bot: '#02070a', neb: ['30,170,130', '30,110,170', '60,200,160', '20,80,140', '80,210,190'], dens: 1.1 },
+    { top: '#2e1a08', mid: '#170c08', bot: '#070403', neb: ['200,110,30', '170,60,30', '220,150,60', '120,50,90', '60,90,160'], dens: 0.9 },
+    { top: '#160a36', mid: '#0b0824', bot: '#03030c', neb: ['120,70,230', '40,160,220', '150,50,200', '60,90,200', '30,180,200'], dens: 1.2 },
+    { top: '#33082e', mid: '#1b0a26', bot: '#08040e', neb: ['240,80,190', '90,160,240', '200,60,220', '255,120,170', '120,90,240'], dens: 1 },
+    { top: '#1c1a2a', mid: '#0f0e1b', bot: '#050509', neb: ['170,120,50', '90,90,150', '150,100,60', '60,70,120', '190,150,80'], dens: 1.4 },
+    { top: '#0a2024', mid: '#0a0d22', bot: '#03040b', neb: ['40,160,120', '90,60,180', '30,120,150', '110,80,200', '50,190,140'], dens: 1.3 },
+    { top: '#300808', mid: '#140406', bot: '#050102', neb: ['200,40,40', '220,150,40', '150,20,40', '180,90,20', '120,20,60'], dens: 1.6 }
   ];
   const bgs = new Map();
   function themeNow() {
-    if (G.screen === 'play') return G.mode === 'daily' ? 0 : LEVELS[G.idx].world;
+    if (G.screen === 'play') return G.mode === 'daily' ? 0 : G.mode === 'voyage' ? (G.idx + 5) % THEMES.length : LEVELS[G.idx].world;
+    if (G.screen === 'voyage') return 8;
     return LEVELS[frontier() - 1].world;
   }
 
@@ -362,6 +388,86 @@
   }
   function playDaily() { ensureDaily(); loadCourse(dailyDef, 'daily', 0); }
 
+  // ---------------------------------------------------------------- voyage: endless forged courses, 3 lives
+  const VY = { run: null, job: null, waitFor: null, lastRun: null };
+  function vyStart() {
+    const seed = ((Date.now() ^ Math.floor(Math.random() * 4294967296)) >>> 0).toString(36);
+    VY.run = { seed, n: 0, lives: 3, score: 0, stars: 0, perfect: 0, defs: {}, over: false, prevBest: save.voyage.best | 0 };
+    VY.lastRun = null;
+    save.voyage.runs = (save.voyage.runs | 0) + 1; persist();
+    vyGo(0);
+  }
+  function vyQueue(n) {
+    const run = VY.run;
+    if (!run || run.defs[n] || (VY.job && VY.job.run === run && VY.job.n === n)) return;
+    VY.job = { n, run, gen: FG.voyageGen(run.seed, n), tries: 0 };
+  }
+  // the forge runs a few milliseconds a frame, so the next course is ready by the time you need it
+  function vyPump(ms) {
+    const j = VY.job;
+    if (!j) return;
+    const t0 = performance.now();
+    try {
+      while (performance.now() - t0 < ms) {
+        const res = j.gen.next();
+        if (!res.done) continue;
+        let def = res.value;
+        if (!def && ++j.tries < 3) { j.gen = FG.voyageGen(j.run.seed + '~' + j.tries, j.n); continue; }
+        VY.job = null;
+        if (j.run !== VY.run) return;
+        if (!def) {   // the forge came up empty three times: borrow a hand-made course of about the right difficulty
+          def = JSON.parse(JSON.stringify(LEVELS[Math.min(LEVELS.length - 1, 4 + j.n * 3)]));
+          delete def.hint; delete def.id; delete def.world;
+        }
+        delete def.forge;
+        def.name = FG.voyageName(j.run.seed, j.n);
+        j.run.defs[j.n] = def;
+        if (VY.waitFor === j.n) { VY.waitFor = null; vyLoad(j.n); }
+        return;
+      }
+    } catch (e) { VY.job = null; }
+  }
+  function vyGo(n) {
+    const run = VY.run;
+    if (!run) return;
+    if (run.defs[n]) { vyLoad(n); return; }
+    VY.waitFor = n; vyQueue(n);
+    if (G.screen === 'play') { $('win').hidden = true; $('banner').hidden = true; $('vy-wait').hidden = false; }
+    else { const b = $('v-play'); b.disabled = true; b.textContent = 'Charting a course\u2026'; }
+  }
+  function vyLoad(n) {
+    const run = VY.run;
+    run.n = n;
+    $('vy-wait').hidden = true;
+    loadCourse(run.defs[n], 'voyage', n);
+    delete run.defs[n - 1];
+    vyQueue(n + 1);
+    if (n === 0) toast('Voyage: every course is brand new');
+  }
+  function vyMiss() {
+    const run = VY.run;
+    if (!run || run.over) return;
+    run.lives--;
+    if (run.lives <= 0) { run.over = true; setTimeout(vyOver, 1500); }
+    updateHUD();
+  }
+  function vyOver() {
+    const run = VY.run;
+    if (!run) return;
+    const v = save.voyage;
+    run.best = run.score > (v.best | 0);
+    v.best = Math.max(v.best | 0, run.score); v.bestStars = Math.max(v.bestStars | 0, run.stars);
+    persist();
+    VY.lastRun = run; VY.run = null; VY.job = null; VY.waitFor = null;
+    AU.play('gameover'); buzz([30, 60, 30]);
+    showScreen('voyage');
+    if (run.best && run.score > 0) setTimeout(() => toast('New best voyage: ' + run.score + (run.score === 1 ? ' course' : ' courses') + '!'), 400);
+  }
+  function vyText(run) {
+    return 'Orbit Golf Voyage \u2604\uFE0F\n' + run.score + (run.score === 1 ? ' course' : ' courses') + ' \u00b7 ' + run.stars + ' \u2605' +
+      (run.perfect ? ' \u00b7 ' + run.perfect + ' perfect' : '') + '\nBest ' + (save.voyage.best | 0);
+  }
+
   function resetShot() {
     G.clock = 0; P.setTime(G.world, 0);
     G.phase = 'aim'; G.flight = null; G.drag = null; G.sink = null;
@@ -371,7 +477,14 @@
     updateHUD(); updateHint();
   }
   function abortShot() {
-    if (G.phase === 'fly') { G.ghost = G.ghostNew; recordDaily('abort'); }
+    if (G.phase === 'fly') {
+      G.ghost = G.ghostNew; recordDaily('abort');
+      if (G.mode === 'voyage') {   // bailing out mid-flight still costs the shot
+        vyMiss();
+        if (VY.run && VY.run.over) { G.phase = 'fail'; G.endT = G.time; showBanner('Out of lives'); return; }
+      }
+    }
+    if (G.mode === 'voyage' && VY.run && VY.run.over) return;
     resetShot();
   }
 
@@ -395,7 +508,8 @@
 
   const FAIL = {
     crash: ['Crashed!', 'Kaboom!', 'Splat!', 'Ouch!'], burn: ['Burned up!', 'Toasted!', 'Too hot!'],
-    lost: ['Lost in space'], orbit: ['Stuck in orbit'], close: ['So close!', 'Just missed!', 'Almost!']
+    lost: ['Lost in space'], orbit: ['Stuck in orbit'], close: ['So close!', 'Just missed!', 'Almost!'],
+    zap: ['Zapped!', 'Need the key!', 'Locked out!']
   };
   function endShot(f) {
     G.ghost = G.ghostNew;
@@ -412,20 +526,21 @@
     }
     G.phase = 'fail'; G.endT = G.time;
     const close = G.minGoal < G.world.goal.r + 30;
-    const list = close ? FAIL.close : FAIL[f.end] || FAIL.lost;
-    if (f.end === 'crash' || f.end === 'burn') {
+    const list = f.end === 'zap' ? FAIL.zap : close ? FAIL.close : FAIL[f.end] || FAIL.lost;
+    if (f.end === 'crash' || f.end === 'burn' || f.end === 'zap') {
       const hit = f.hit, body = hit && hit.k ? palOf(hit)[1] : '#bff6ff';
-      const brgb = f.end === 'burn' ? '255,150,40' : hexRGB(body);
+      const brgb = f.end === 'burn' ? '255,150,40' : f.end === 'zap' ? KEYCOL[hit.id % 3] : hexRGB(body);
       const crgb = trailRGB(trailById(save.trail), 0.2, G.time).join(',');
       burst(f.x, f.y, 34, 240, crgb, 0.8, 2.6);
       burst(f.x, f.y, 26, 170, brgb, 1.1, 3.4);
       if (f.end === 'burn') burst(f.x, f.y, 20, 90, '255,230,120', 1.4, 2);
       rings.push({ x: f.x, y: f.y, t: 0, max: 0.45, r0: 6, r1: 54, rgb: brgb, w: 3 });
       AU.play(f.end); buzz([30, 30, 70]);
-      G.shake = 11; G.flash = 0.32; G.flashRGB = f.end === 'burn' ? '255,170,80' : '255,255,255';
+      G.shake = 11; G.flash = 0.32; G.flashRGB = f.end === 'burn' ? '255,170,80' : f.end === 'zap' ? brgb : '255,255,255';
     } else {
       AU.play('lost'); buzz(20);
     }
+    if (G.mode === 'voyage') vyMiss();
     showBanner(list[(G.attempts - 1) % list.length]);
     recordDaily(f.end);
     updateHUD();
@@ -456,6 +571,13 @@
         save.cons.push(wi); lit = wi;
         const t = TRAILS.find(t => t.con === wi);
         if (t) unlocked.push(t.name);
+      }
+    } else if (G.mode === 'voyage') {
+      const run = VY.run;
+      if (run) {
+        run.score++; run.stars += n;
+        if (n === 3) { run.perfect++; if (run.lives < 3) { run.lives++; notes.push('+1 life'); setTimeout(() => AU.play('life'), 900); } }
+        if (run.prevBest > 0 && run.score === run.prevBest + 1) notes.push('New best voyage!');
       }
     } else {
       const d = save.daily;
@@ -532,6 +654,28 @@
       rings.push({ x: ev.hx, y: ev.hy, t: 0, max: 0.3, r0: 4, r1: 24, rgb: '255,150,230', w: 2 });
       if (f.bounces <= 3) pop(['Boing!', 'Boing!!', 'Boinng!!!'][f.bounces - 1], ev.x, ev.y - 16, '#ff9be6');
       G.shake = Math.max(G.shake, 2);
+    } else if (ev.e === 'key') {
+      const c = KEYCOL[ev.k.id % 3];
+      pop('Unlocked!', ev.k.x, ev.k.y - 20, `rgb(${c})`);
+      AU.play('key'); buzz([10, 30, 10]);
+      burst(ev.k.x, ev.k.y, 22, 150, c, 0.7, 2.4);
+      rings.push({ x: ev.k.x, y: ev.k.y, t: 0, max: 0.45, r0: 6, r1: 36, rgb: c, w: 2.5 });
+      for (const g of G.world.gates) if (g.id === ev.k.id) {
+        g.offT = G.time;
+        for (let u = 0; u <= 1; u += 0.12) burst(g.x0 + (g.x1 - g.x0) * u, g.y0 + (g.y1 - g.y0) * u, 3, 60, c, 0.5, 1.8);
+      }
+      setTimeout(() => AU.play('gateoff'), 140);
+    } else if (ev.e === 'boost') {
+      const b = ev.b;
+      b.hitT = G.time;
+      pop('Boost!', b.x, b.y - 24, '#9dffd8');
+      AU.play('boost'); buzz(14);
+      G.shake = Math.max(G.shake, 4);
+      rings.push({ x: b.x, y: b.y, t: 0, max: 0.4, r0: 10, r1: 44, rgb: '120,255,200', w: 3 });
+      for (let i = 0; i < 18; i++) {
+        const a = b.a + (Math.random() - 0.5) * 0.7, sp = 80 + Math.random() * 200;
+        spawn(b.x, b.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.4 + Math.random() * 0.3, 1.5 + Math.random() * 2, '160,255,215', 3);
+      }
     } else if (ev.e === 'neb') {
       ev.nb.hitT = G.time;
       AU.play('neb');
@@ -549,7 +693,7 @@
     if (G.screen !== 'play' || G.drag) return;
     if (e.button != null && e.button > 0) return;
     if (G.phase === 'fly' && G.flight && G.flight.n > 50) abortShot();          // tap mid-flight: instant retry
-    else if (G.phase === 'fail' && G.time - G.endT > 0.2) resetShot();           // tap after a miss: retry
+    else if (G.phase === 'fail' && G.time - G.endT > 0.2 && !(G.mode === 'voyage' && (!VY.run || VY.run.over))) resetShot();   // tap after a miss: retry
     if (G.phase !== 'aim') return;
     e.preventDefault();
     G.drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, power: 0, ang: -Math.PI / 2, tick: 0 };
@@ -695,6 +839,7 @@
     last = now;
     G.time += dt;
     if (G.screen === 'play') updatePlay(dt); else updateMenu(dt);
+    if (VY.job) vyPump(VY.waitFor != null ? 24 : 5);
     updateFx(dt);
     render();
   }
@@ -780,6 +925,9 @@
     }
     for (const a of w.arcs) drawArc(a, time);
     for (const p of w.pads) drawPad(p, time);
+    const fl = G.screen === 'play' && G.flight && G.phase !== 'aim' && w === G.world ? G.flight : null;
+    for (const g of w.gates) drawGate(g, time, !(fl && (fl.keys & (1 << g.id))));
+    for (let i = 0; i < w.boosts.length; i++) drawBoost(w.boosts[i], time, fl && (fl.boosted & (1 << i)));
     for (let i = 0; i < w.bodies.length; i++) drawBody(w.bodies[i], i, time);
     drawGoal(w.goal, time);
   }
@@ -998,6 +1146,78 @@
     cx.globalCompositeOperation = 'source-over';
   }
 
+  // laser gates and their keys share a colour
+  const KEYCOL = ['255,92,120', '110,255,160', '255,200,80'];
+  function seg(x0, y0, x1, y1) { cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x1, y1); cx.stroke(); }
+  function drawGate(g, time, on) {
+    const c = KEYCOL[g.id % 3], dx = g.x1 - g.x0, dy = g.y1 - g.y0, len = Math.hypot(dx, dy) || 1;
+    const e = on ? 1 : Math.max(0, 1 - (G.time - (g.offT || -9)) * 2.5);
+    cx.lineCap = 'round';
+    if (e > 0) {
+      const fl = 0.78 + 0.22 * Math.sin(time * 37 + g.x0) * Math.sin(time * 23 + g.y0);
+      cx.globalCompositeOperation = 'lighter';
+      cx.strokeStyle = `rgba(${c},${0.16 * fl * e})`; cx.lineWidth = 13; seg(g.x0, g.y0, g.x1, g.y1);
+      cx.strokeStyle = `rgba(${c},${0.8 * fl * e})`; cx.lineWidth = 3.2; seg(g.x0, g.y0, g.x1, g.y1);
+      cx.strokeStyle = `rgba(255,244,246,${0.9 * fl * e})`; cx.lineWidth = 1.1; seg(g.x0, g.y0, g.x1, g.y1);
+      for (let k = 0; k < len / 45; k++) {   // sparks crawl along the beam
+        const u = (time * 0.5 + k * 0.618) % 1;
+        glow(c, g.x0 + dx * u, g.y0 + dy * u, 6, 0.7 * e);
+      }
+      cx.globalCompositeOperation = 'source-over';
+    }
+    if (!on) {
+      cx.setLineDash([3, 7]); cx.strokeStyle = `rgba(${c},0.28)`; cx.lineWidth = 1.2;
+      seg(g.x0, g.y0, g.x1, g.y1); cx.setLineDash([]);
+    }
+    for (const [px, py] of [[g.x0, g.y0], [g.x1, g.y1]]) {   // emitter posts
+      if (px < -4 || px > K.W + 4) continue;
+      cx.globalCompositeOperation = 'lighter'; glow(c, px, py, 12, on ? 0.8 : 0.25); cx.globalCompositeOperation = 'source-over';
+      cx.fillStyle = '#1a1024'; cx.beginPath(); cx.arc(px, py, 4.6, 0, TAU); cx.fill();
+      cx.strokeStyle = `rgba(${c},${on ? 1 : 0.4})`; cx.lineWidth = 1.8; cx.beginPath(); cx.arc(px, py, 4.6, 0, TAU); cx.stroke();
+    }
+  }
+  function drawKeys(w, got, time) {
+    for (let i = 0; i < w.keys.length; i++) {
+      const k = w.keys[i];
+      if (got & (1 << k.id)) continue;
+      const c = KEYCOL[k.id % 3], y = k.y + Math.sin(time * 2.6 + i) * 2.4, rot = Math.sin(time * 1.4 + i) * 0.35 - 0.5;
+      cx.globalCompositeOperation = 'lighter'; glow(c, k.x, y, 26, 0.75); cx.globalCompositeOperation = 'source-over';
+      cx.setLineDash([3, 4]); cx.lineDashOffset = -time * 12;
+      cx.strokeStyle = `rgba(${c},0.6)`; cx.lineWidth = 1.2;
+      cx.beginPath(); cx.arc(k.x, y, 13, 0, TAU); cx.stroke();
+      cx.setLineDash([]); cx.lineDashOffset = 0;
+      cx.save(); cx.translate(k.x, y); cx.rotate(rot);
+      for (const [col, lw] of [['#fff7f2', 3.4], [`rgb(${c})`, 1.6]]) {
+        cx.strokeStyle = col; cx.lineWidth = lw; cx.lineCap = 'round';
+        cx.beginPath(); cx.arc(-5, 0, 3.6, 0, TAU); cx.stroke();
+        cx.beginPath(); cx.moveTo(-1.4, 0); cx.lineTo(8.5, 0); cx.moveTo(5, 0); cx.lineTo(5, 3.6); cx.moveTo(8.3, 0); cx.lineTo(8.3, 3); cx.stroke();
+      }
+      cx.restore();
+    }
+  }
+  function drawBoost(b, time, used) {
+    const R = K.BOOST_R, ca = Math.cos(b.a), sa = Math.sin(b.a), al = used ? 0.3 : 1, c = '120,255,200';
+    const hit = b.hitT ? Math.max(0, 1 - (G.time - b.hitT) * 2) : 0;
+    cx.globalCompositeOperation = 'lighter';
+    glow(c, b.x, b.y, R * (2.2 + hit), (0.45 + hit * 0.5) * al);
+    cx.strokeStyle = `rgba(${c},${0.85 * al})`; cx.lineWidth = 2.6;
+    cx.beginPath(); cx.arc(b.x, b.y, R, 0, TAU); cx.stroke();
+    cx.setLineDash([4, 5]); cx.lineDashOffset = time * 16;
+    cx.strokeStyle = `rgba(220,255,240,${0.5 * al})`; cx.lineWidth = 1.2;
+    cx.beginPath(); cx.arc(b.x, b.y, R + 5, 0, TAU); cx.stroke();
+    cx.setLineDash([]); cx.lineDashOffset = 0;
+    cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.lineWidth = 2.6;
+    for (let k = 0; k < 3; k++) {   // chevrons stream the way it throws you
+      const u = (time * 1.5 + k / 3) % 1, o = -R * 0.62 + u * R * 1.24, a = Math.sin(u * Math.PI) * al;
+      const px = b.x + ca * o, py = b.y + sa * o;
+      cx.strokeStyle = `rgba(230,255,245,${a})`;
+      cx.beginPath();
+      cx.moveTo(px - ca * 5 - sa * 6, py - sa * 5 + ca * 6); cx.lineTo(px + ca * 2, py + sa * 2); cx.lineTo(px - ca * 5 + sa * 6, py - sa * 5 - ca * 6);
+      cx.stroke();
+    }
+    cx.globalCompositeOperation = 'source-over';
+  }
+
   function drawPicks(w, got, time) {
     for (let i = 0; i < w.picks.length; i++) {
       if (got & (1 << i)) continue;
@@ -1056,6 +1276,7 @@
   function drawPlay() {
     const w = G.world, t = G.def.tee, d = G.drag;
     drawPicks(w, G.flight && G.phase !== 'aim' ? G.flight.got : 0, G.time);
+    drawKeys(w, G.flight && G.phase !== 'aim' ? G.flight.keys : 0, G.time);
     if (G.phase === 'aim' && G.ghost.length) {
       cx.fillStyle = 'rgba(205,220,255,0.2)';
       for (let i = 0; i < G.ghost.length; i += 2) {
@@ -1215,7 +1436,7 @@
     const a = t < 0.2 ? t / 0.2 : Math.max(0, 1 - (t - 1.0) / 0.5);
     cx.globalAlpha = a;
     cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    const top = G.mode === 'daily' ? 'Daily #' + DY.dayNumber(G.def.daily) : 'Course ' + (G.idx + 1);
+    const top = G.mode === 'daily' ? 'Daily #' + DY.dayNumber(G.def.daily) : G.mode === 'voyage' ? 'Voyage \u00b7 Course ' + (G.idx + 1) : 'Course ' + (G.idx + 1);
     cx.font = '600 16px Fredoka, ui-rounded, system-ui, sans-serif';
     cx.fillStyle = '#a6add6'; cx.fillText(top, K.W / 2, 296);
     cx.font = '700 34px Fredoka, ui-rounded, system-ui, sans-serif';
@@ -1237,7 +1458,7 @@
   }
 
   // ---------------------------------------------------------------- DOM UI
-  const SCREENS = { title: $('s-title'), levels: $('s-levels'), trails: $('s-trails'), daily: $('s-daily') };
+  const SCREENS = { title: $('s-title'), levels: $('s-levels'), trails: $('s-trails'), daily: $('s-daily'), voyage: $('s-voyage') };
   const LOCK = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 10V7.5a5 5 0 0 1 10 0V10h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7.5a3 3 0 0 0-6 0z"/></svg>';
   const starStr = n => '<b>' + '\u2605'.repeat(n) + '</b>' + '\u2605'.repeat(3 - n);
   const SOUND_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
@@ -1253,12 +1474,47 @@
     else if (name === 'levels') buildLevels();
     else if (name === 'trails') buildTrails();
     else if (name === 'daily') buildDaily();
+    else if (name === 'voyage') buildVoyage();
+  }
+  function buildVoyage() {
+    const v = save.voyage, last = VY.lastRun, run = VY.run;
+    $('v-best').textContent = (v.best | 0) + (v.best === 1 ? ' course' : ' courses');
+    $('v-over').hidden = !last;
+    if (last) {
+      $('v-score').textContent = last.score + (last.score === 1 ? ' course' : ' courses') + (last.best && last.score ? ' \u00b7 new best!' : '');
+      $('v-detail').textContent = last.stars + ' \u2605 collected' + (last.perfect ? ', ' + last.perfect + ' perfect' : '') + '. Best ever: ' + (v.best | 0) + '.';
+    }
+    const b = $('v-play');
+    b.disabled = VY.waitFor != null && !!run && !run.defs[VY.waitFor];
+    b.textContent = b.disabled ? 'Charting a course\u2026' : last || run ? 'New voyage' : 'Start a voyage';
+    $('v-resume').hidden = !run || run.over;
+    if (run) $('v-resume').textContent = 'Continue: course ' + (run.n + 1) + ' \u00b7 ' + '\u2665'.repeat(run.lives);
+    $('v-copy').hidden = !last;
+    $('v-box').hidden = true; $('v-copymsg').hidden = true;
+  }
+  function copyVoyage() {
+    const run = VY.lastRun;
+    if (!run) return;
+    const text = vyText(run);
+    const fallback = () => {
+      const b = $('v-box');
+      b.value = text; b.hidden = false;
+      $('v-copymsg').textContent = 'Copying is blocked here. Select the text above and copy it.';
+      $('v-copymsg').hidden = false;
+      try { b.focus(); b.select(); } catch (e) { /* ignore */ }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Result copied'), fallback);
+      else fallback();
+    } catch (e) { fallback(); }
   }
 
   function buildTitle() {
     const f = frontier();
     $('b-play-sub').textContent = 'Course ' + f + ' \u00b7 ' + LEVELS[f - 1].name;
     $('t-stars').textContent = totalStars() + ' / ' + LEVELS.length * 3;
+    const vb = save.voyage.best | 0;
+    $('b-voyage-sub').textContent = VY.run && !VY.run.over ? 'Voyage in progress: course ' + (VY.run.n + 1) : vb ? 'Endless courses \u00b7 best ' + vb : 'Endless new courses, 3 lives';
     soundIcon();
   }
   function soundIcon() {
@@ -1303,7 +1559,7 @@
     }).join('');
   }
 
-  const EMO = { goal: '\u26F3', crash: '\u{1F4A5}', burn: '\u{1F525}', lost: '\u{1F300}', orbit: '\u{1F300}', abort: '\u21A9\uFE0F' };
+  const EMO = { goal: '\u26F3', crash: '\u{1F4A5}', burn: '\u{1F525}', lost: '\u{1F300}', orbit: '\u{1F300}', abort: '\u21A9\uFE0F', zap: '\u26A1' };
   function shotLine(d) {
     let s = d.shots.map(o => EMO[o] || '\u00b7');
     if (s.length > 12) s = s.slice(0, 5).concat(['\u2026']).concat(s.slice(-6));
@@ -1350,7 +1606,14 @@
   function updateHUD() {
     if (!G.def) return;
     const npk = G.world.picks.length, got = G.flight && G.phase !== 'aim' ? G.flight.npick : 0;
-    $('hud-title').textContent = G.mode === 'daily' ? 'Daily \u00b7 ' + G.def.name : (G.idx + 1) + ' \u00b7 ' + G.def.name;
+    $('hud-title').textContent = G.mode === 'daily' ? 'Daily \u00b7 ' + G.def.name : G.mode === 'voyage' ? 'Voyage ' + (G.idx + 1) + ' \u00b7 ' + G.def.name : (G.idx + 1) + ' \u00b7 ' + G.def.name;
+    if (G.mode === 'voyage') {
+      const run = VY.run || VY.lastRun, L = run ? Math.max(0, run.lives) : 0;
+      $('hud-sub').innerHTML = '<span class="lives">' + '\u2665'.repeat(L) + '\u2661'.repeat(3 - L) + '</span>  \u00b7  ' +
+        (npk ? '\u2726 ' + got + '/' + npk + '  \u00b7  ' : '') + (run ? run.stars : 0) + ' \u2605';
+      $('b-sight').hidden = true;
+      return;
+    }
     const d = save.daily;
     const n = G.mode === 'daily' && d && !d.cleared
       ? d.shots.length + (G.phase === 'aim' || G.phase === 'fly' ? 1 : 0)
@@ -1372,6 +1635,7 @@
     let text = '';
     if (G.phase === 'aim') {
       if (G.mode === 'level' && G.idx === 0 && G.attempts === 0) text = 'Drag back anywhere, then let go';
+      else if (G.mode === 'voyage' && G.idx === 0 && G.attempts === 0) text = 'A miss costs a life. Three stars wins one back';
       else if (G.def.hint && G.attempts < 3) text = G.def.hint;
       else if (G.attempts === 1 && G.mode === 'daily') text = 'Your last path stays faint. Adjust and fire';
       if (G.sightOn) text = 'Star Sight is on: drag to see the whole path';
@@ -1383,6 +1647,9 @@
 
   function showBanner(text) {
     $('banner-t').textContent = text;
+    const run = VY.run;
+    $('banner-s').textContent = G.mode !== 'voyage' || !run ? 'Tap to retry'
+      : run.over ? 'Out of lives' : '\u2665 ' + run.lives + (run.lives === 1 ? ' life' : ' lives') + ' left \u00b7 tap to retry';
     const b = $('banner');
     b.hidden = false;
     b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
@@ -1394,14 +1661,17 @@
     $('w-title').textContent = n === 3 ? 'Perfect orbit!' : n === 2 ? 'Great shot!' : 'Holed out!';
     $('w-dust').textContent = npk ? 'Stardust ' + npick + '/' + npk : 'Stardust';
     for (let i = 0; i < 3; i++) $('w-s' + i).classList.remove('on');
-    const d = save.daily;
-    $('w-best').textContent = G.mode === 'daily'
+    const d = save.daily, run = VY.run;
+    $('w-retry').hidden = G.mode === 'voyage';
+    $('w-best').textContent = G.mode === 'voyage' && run
+      ? run.score + (run.score === 1 ? ' course' : ' courses') + ' cleared \u00b7 \u2665 ' + run.lives
+      : G.mode === 'daily'
       ? (d.cleared ? 'Holed in ' + d.shots.length + (d.shots.length === 1 ? ' shot' : ' shots') + ' today' : '')
       : best > n ? 'Best: ' + '\u2605'.repeat(best) + '\u2606'.repeat(3 - best) : G.attempts === 1 ? 'First try!' : '';
     const next = $('w-next');
     if (G.mode === 'daily') next.textContent = 'Copy result';
     else next.textContent = G.idx + 1 < LEVELS.length ? 'Next' : 'Finish';
-    $('w-menu').setAttribute('aria-label', G.mode === 'daily' ? 'Daily screen' : 'Course list');
+    $('w-menu').setAttribute('aria-label', G.mode === 'daily' ? 'Daily screen' : G.mode === 'voyage' ? 'Voyage screen' : 'Course list');
     $('win').hidden = false;
     $('hint').hidden = true;
     got.forEach((on, i) => {
@@ -1431,7 +1701,7 @@
     toastTimer = setTimeout(() => { toastQ.shift(); showToast(); }, 2200);
   }
 
-  function backFromPlay() { showScreen(G.mode === 'daily' ? 'daily' : 'levels'); }
+  function backFromPlay() { $('vy-wait').hidden = true; showScreen(G.mode === 'daily' ? 'daily' : G.mode === 'voyage' ? 'voyage' : 'levels'); }
 
   function click(id, fn) {
     $(id).addEventListener('click', e => { AU.init(); AU.play('ui'); fn(e); });
@@ -1445,11 +1715,16 @@
   click('b-retry', abortShot);
   $('b-sight').addEventListener('click', () => { AU.init(); useSight(); });
   click('d-play', playDaily);
+  click('b-voyage', () => showScreen('voyage'));
+  click('v-play', () => { if (!$('v-play').disabled) vyStart(); });
+  click('v-resume', () => { if (VY.run) vyGo(VY.run.n); });
+  click('v-copy', copyVoyage);
   click('d-copy', copyResult);
   click('w-retry', resetShot);
   click('w-menu', backFromPlay);
   click('w-next', () => {
     if (G.mode === 'daily') { copyResult(); return; }
+    if (G.mode === 'voyage') { if (VY.run) vyGo(VY.run.n + 1); else showScreen('voyage'); return; }
     if (G.idx + 1 < LEVELS.length) startLevel(G.idx + 1);
     else { toast('Every course cleared. Now chase the stars!'); showScreen('levels'); }
   });
@@ -1478,7 +1753,8 @@
   function start(data) {
     data = data || {};
     $('loading').hidden = true;
-    if (data.screen === 'play') { if (data.mode === 'daily') playDaily(); else startLevel(data.idx | 0); }
+    if (data.screen === 'play' && data.mode === 'voyage') showScreen('voyage');
+    else if (data.screen === 'play') { if (data.mode === 'daily') playDaily(); else startLevel(data.idx | 0); }
     else showScreen(SCREENS[data.screen] ? data.screen : 'title');
     let fresh = 0;
     WORLDS.forEach((w, wi) => { if (conDone(wi) && save.cons.indexOf(wi) < 0) { save.cons.push(wi); fresh++; } });
@@ -1492,8 +1768,8 @@
 
   // debugging and automated play-testing hook
   function advance(sec) {   // run the game forward without waiting for animation frames
-    for (let t = 0; t < sec; t += 1 / 60) { G.time += 1 / 60; if (G.screen === 'play') updatePlay(1 / 60); updateFx(1 / 60); }
+    for (let t = 0; t < sec; t += 1 / 60) { G.time += 1 / 60; if (G.screen === 'play') updatePlay(1 / 60); if (VY.job) vyPump(20); updateFx(1 / 60); }
     render();
   }
-  window.OrbitGolf = { G, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, showScreen };
+  window.OrbitGolf = { G, VY, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, showScreen, vyStart, vyPump };
 })();

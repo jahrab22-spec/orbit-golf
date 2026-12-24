@@ -124,6 +124,24 @@
         tone('sine', note(n + 24), 0, 0.8, 0.035, i * 0.09 + 0.02);
       });
     },
+    key() {   // a key caught: a bright two-note jingle and a lock clunk
+      tone('triangle', note(12), 0, 0.12, 0.12); tone('triangle', note(19), 0, 0.3, 0.12, 0.07);
+      tone('sine', note(31), 0, 0.3, 0.04, 0.09);
+      noise('bandpass', 1800, 900, 0.08, 0.1, 0.16, 4);
+    },
+    gateoff() { tone('sawtooth', 900, 120, 0.25, 0.05); noise('highpass', 6000, 2000, 0.2, 0.05); },
+    zap() {
+      tone('sawtooth', 1800, 90, 0.3, 0.14);
+      tone('square', 2400, 200, 0.18, 0.05, 0.02);
+      noise('highpass', 4000, 800, 0.35, 0.22);
+    },
+    boost() {   // whoosh up
+      noise('bandpass', 500, 4200, 0.35, 0.3, 0, 2);
+      tone('sine', 220, 880, 0.25, 0.14);
+      tone('triangle', 440, 1320, 0.2, 0.05, 0.05);
+    },
+    life() { tone('triangle', note(7), note(12), 0.2, 0.1); tone('sine', note(19), 0, 0.4, 0.06, 0.12); },
+    gameover() { [7, 4, 0, -5].forEach((n, i) => tone('triangle', note(n), 0, 0.45, 0.1, i * 0.16)); },
     ui() { tone('triangle', 660, 520, 0.06, 0.07); },
     unlock() { [0, 7, 12, 16, 19].forEach((n, i) => tone('triangle', note(n), 0, 0.4, 0.1, i * 0.06)); }
   };
