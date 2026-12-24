@@ -24,18 +24,22 @@
     SOFT2: 64
   };
   const DENSITY = { planet: 4860, sun: 6480, moon: 4680 };
+  const pulseOf = (b, t) => { const c = 0.5 + 0.5 * Math.cos(b.pulse.w * t + b.pulse.p); return c * c; };
 
   function mkBody(d) {
     const k = d.k;
-    const r = d.r || (k === 'rock' ? 10 : k === 'moon' ? 11 : 28);
+    const r = d.r || (k === 'rock' ? 10 : k === 'moon' ? 11 : k === 'jelly' ? 16 : k === 'pulsar' ? 9 : 28);
     let m = d.m;
-    if (m == null) m = DENSITY[k] ? DENSITY[k] * r * r : 0;
+    if (m == null) m = k === 'pulsar' ? 2.4e6 : DENSITY[k] ? DENSITY[k] * r * r : 0;
     const b = {
       k, r, m, x: d.x || 0, y: d.y || 0, cx: d.x || 0, cy: d.y || 0,
       cr: k === 'sun' ? r + (d.burn != null ? d.burn : 16) : r,
       c: d.c || null, seed: d.seed || 0, orb: null, mv: null,
-      sk: k === 'planet' || k === 'sun' || k === 'moon'
+      sk: k === 'planet' || k === 'sun' || k === 'moon' || k === 'pulsar',
+      bnc: k === 'jelly' ? (d.e != null ? d.e : 0.9) : 0,     // jelly moons bounce the comet instead of breaking it
+      m0: m, pulse: null, str: 1
     };
+    if (k === 'pulsar') b.pulse = { w: d.pw || 1.6, p: (d.pp || 0) * DEG };   // gravity throbs from full to nothing
     if (d.orb) b.orb = { at: d.orb.at, c: d.orb.c, r: d.orb.r, w: d.orb.w || 0, p: (d.orb.p || 0) * DEG };
     if (d.mv) b.mv = { dx: d.mv[0], dy: d.mv[1], w: d.mv[2], p: (d.mv[3] || 0) * DEG };
     return b;
@@ -44,8 +48,8 @@
   /* Turn a level definition into a world the simulation can step. */
   function build(def) {
     const w = {
-      def, tee: def.tee.slice(), bodies: [], solid: [], pull: [], moving: [],
-      fields: [], worms: [], arcs: [], picks: [], goal: null
+      def, tee: def.tee.slice(), bodies: [], solid: [], pull: [], moving: [], pulsars: [],
+      fields: [], nebulae: [], pads: [], worms: [], arcs: [], picks: [], goal: null
     };
     (def.bodies || []).forEach(d => w.bodies.push(mkBody(d)));
     (def.belts || []).forEach((bt, bi) => {
@@ -63,14 +67,19 @@
     const g = def.goal;
     w.goal = mkBody({ k: 'goal', x: g.x, y: g.y, r: g.r || 17, m: g.m != null ? g.m : 1.2e6, orb: g.orb, mv: g.mv });
     w.goal.cr = 0;
+    let si = 0;
     w.bodies.forEach(b => {
-      if (b.cr > 0) w.solid.push(b);
+      if (b.cr > 0) { w.solid.push(b); if (b.sk) b.si = si++; }
       if (b.m) w.pull.push(b);
       if (b.orb || b.mv) w.moving.push(b);
+      if (b.pulse) w.pulsars.push(b);
     });
     if (w.goal.m) w.pull.push(w.goal);
     if (w.goal.orb || w.goal.mv) w.moving.push(w.goal);
     (def.fields || []).forEach(f => w.fields.push({ x: f.x, y: f.y, r: f.r, s: f.s || 2400 }));
+    // jelly pads: flat gummy walls (capsules) that bounce the comet like a billiard cushion
+    (def.pads || []).forEach(p => w.pads.push({ x0: p[0], y0: p[1], x1: p[2], y1: p[3], r: p[4] || 10, e: p[5] != null ? p[5] : 0.9 }));
+    (def.nebulae || []).forEach(n => w.nebulae.push({ x: n.x, y: n.y, r: n.r, d: n.d || 1.6, c: n.c || 0 }));
     (def.worms || []).forEach(p => {
       const a = { x: p[0], y: p[1], to: null, pair: w.worms.length >> 1 };
       const b = { x: p[2], y: p[3], to: a, pair: a.pair };
@@ -85,7 +94,7 @@
       });
     });
     (def.picks || []).forEach(p => w.picks.push({ x: p[0], y: p[1] }));
-    w.isMoving = w.moving.length > 0 || w.arcs.some(a => a.spin);
+    w.isMoving = w.moving.length > 0 || w.pulsars.length > 0 || w.arcs.some(a => a.spin);
     setTime(w, 0);
     return w;
   }
@@ -109,6 +118,11 @@
         by += b.mv.dy * s;
       }
       b.cx = bx; b.cy = by;
+    }
+    for (let i = 0; i < w.pulsars.length; i++) {
+      const b = w.pulsars[i];
+      b.str = pulseOf(b, t);
+      b.m = b.m0 * b.str;
     }
     for (let i = 0; i < w.arcs.length; i++) {
       const a = w.arcs[i];
@@ -148,7 +162,7 @@
     this.end = null; this.hit = null;
     this.got = 0; this.npick = 0;
     this.skim = 0; this.band = 0; this.skimmed = 0;
-    this.inWorm = null; this.inField = 0;
+    this.inWorm = null; this.inField = 0; this.inNeb = 0; this.bounces = 0;
     setTime(w, tick0 * K.DT);
     accel(w, this.x, this.y);
     this.ax = A[0]; this.ay = A[1];
@@ -168,6 +182,17 @@
     this.ax = A[0]; this.ay = A[1];
     let x = this.x, y = this.y;
 
+    // nebulae: thick gas slows the comet, most at the core, so gravity bends it harder
+    const N = w.nebulae;
+    for (let i = 0; i < N.length; i++) {
+      const nb = N[i], bit = 1 << i, ddx = x - nb.x, ddy = y - nb.y, q = (ddx * ddx + ddy * ddy) / (nb.r * nb.r);
+      if (q < 1) {
+        const k = Math.exp(-nb.d * (1 - q) * dt);
+        this.vx *= k; this.vy *= k;
+        if (!(this.inNeb & bit)) { this.inNeb |= bit; if (ev) ev.push({ e: 'neb', nb, x, y }); }
+      } else this.inNeb &= ~bit;
+    }
+
     // the hole
     const g = w.goal;
     let dx = x - g.cx, dy = y - g.cy;
@@ -179,14 +204,40 @@
       const b = S[i];
       dx = x - b.cx; dy = y - b.cy;
       const d2 = dx * dx + dy * dy, rr = b.cr + cr;
-      if (d2 < rr * rr) { this.end = b.k === 'sun' ? 'burn' : 'crash'; this.hit = b; return; }
-      if (b.sk && i < 30) {
-        const bit = 1 << i, rs = rr + K.SKIM;
+      if (d2 < rr * rr) {
+        if (b.bnc) {
+          const d = Math.sqrt(d2) || 1e-6, nx = dx / d, ny = dy / d, vn = this.vx * nx + this.vy * ny;
+          this.x = x = b.cx + nx * (rr + 0.05); this.y = y = b.cy + ny * (rr + 0.05);
+          if (vn < 0) { this.vx -= (1 + b.bnc) * vn * nx; this.vy -= (1 + b.bnc) * vn * ny; }
+          this.bounces++;
+          if (ev) ev.push({ e: 'bounce', b, x, y, v: -vn, hx: b.cx + nx * b.r, hy: b.cy + ny * b.r });
+          continue;
+        }
+        this.end = b.k === 'sun' ? 'burn' : 'crash'; this.hit = b; return;
+      }
+      if (b.sk && b.si < 30) {
+        const bit = 1 << b.si, rs = rr + K.SKIM;
         if (d2 < rs * rs) this.band |= bit;
         else if (this.band & bit) {
           this.band &= ~bit;
           if (!(this.skimmed & bit)) { this.skimmed |= bit; this.skim++; if (ev) ev.push({ e: 'skim', b, x, y }); }
         }
+      }
+    }
+
+    // jelly pads
+    const Pd = w.pads;
+    for (let i = 0; i < Pd.length; i++) {
+      const p = Pd[i], sx = p.x1 - p.x0, sy = p.y1 - p.y0, l2 = sx * sx + sy * sy || 1;
+      let t = ((x - p.x0) * sx + (y - p.y0) * sy) / l2;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const qx = p.x0 + sx * t, qy = p.y0 + sy * t, ex = x - qx, ey = y - qy, rr = p.r + cr, e2 = ex * ex + ey * ey;
+      if (e2 < rr * rr) {
+        const d = Math.sqrt(e2) || 1e-6, nx = ex / d, ny = ey / d, vn = this.vx * nx + this.vy * ny;
+        this.x = x = qx + nx * (rr + 0.05); this.y = y = qy + ny * (rr + 0.05);
+        if (vn < 0) { this.vx -= (1 + p.e) * vn * nx; this.vy -= (1 + p.e) * vn * ny; }
+        this.bounces++;
+        if (ev) ev.push({ e: 'bounce', b: p, x, y, v: -vn, hx: qx, hy: qy });
       }
     }
 

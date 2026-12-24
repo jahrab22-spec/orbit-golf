@@ -107,6 +107,23 @@
       tone('triangle', note(12 + i * 4), 0, 0.5, 0.16);
       tone('sine', note(24 + i * 4), 0, 0.6, 0.06, 0.02);
     },
+    bounce(v) {   // a jelly boing: a quick pitch wobble, brighter for harder hits
+      const k = Math.min(1, (v || 100) / 400);
+      tone('sine', 220 + k * 160, 520 + k * 300, 0.09, 0.14 + k * 0.1);
+      tone('sine', 520 + k * 300, 300 + k * 120, 0.16, 0.1, 0.08);
+      tone('triangle', 880 + k * 400, 0, 0.05, 0.03);
+    },
+    neb() { noise('lowpass', 500, 1600, 0.5, 0.12, 0, 0.8); tone('sine', 330, 247, 0.5, 0.04, 0, 0.12); },
+    sight() {
+      [7, 12, 16, 19, 24].forEach((n, i) => tone('sine', note(n), 0, 0.5, 0.06, i * 0.05, 0.02));
+      noise('highpass', 5000, 9000, 0.6, 0.05);
+    },
+    constellation() {
+      [0, 4, 7, 11, 14, 19].forEach((n, i) => {
+        tone('triangle', note(n + 12), 0, 0.7, 0.09, i * 0.09);
+        tone('sine', note(n + 24), 0, 0.8, 0.035, i * 0.09 + 0.02);
+      });
+    },
     ui() { tone('triangle', 660, 520, 0.06, 0.07); },
     unlock() { [0, 7, 12, 16, 19].forEach((n, i) => tone('triangle', note(n), 0, 0.4, 0.1, i * 0.06)); }
   };

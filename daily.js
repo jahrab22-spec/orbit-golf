@@ -42,14 +42,18 @@
   const NOUN = ['Reach', 'Drift', 'Gate', 'Spiral', 'Crossing', 'Harbor', 'Loop', 'Veil', 'Passage', 'Orbit', 'Shoal', 'Hook', 'Lantern', 'Tide', 'Detour', 'Hollow'];
   const COLS = ['teal', 'coral', 'lilac', 'sand', 'mint', 'rose'];
   const THEMES = ['classic', 'solar', 'rocks', 'repulse', 'portal', 'classic', 'moonless', 'solar'];
+  // from 25 December 2026 the Daily can also use the Jelly Nebula toys (earlier days keep their old courses)
+  const THEMES2 = THEMES.concat(['nebula', 'jelly', 'nebula', 'jelly']);
+  const NEW_FROM = '2026-12-25';
 
-  function candidate(rnd) {
+  function candidate(rnd, key) {
     const r = (a, b) => a + (b - a) * rnd();
     const ri = (a, b) => Math.floor(r(a, b + 1));
-    const theme = THEMES[ri(0, THEMES.length - 1)];
+    const list = key && key >= NEW_FROM ? THEMES2 : THEMES;
+    const theme = list[ri(0, list.length - 1)];
     const def = {
       tee: [Math.round(r(70, 290)), 580], goal: { x: Math.round(r(70, 290)), y: Math.round(r(110, 170)) },
-      bodies: [], rocks: [], fields: [], worms: [], picks: [], theme
+      bodies: [], rocks: [], fields: [], worms: [], pads: [], nebulae: [], picks: [], theme
     };
     const placed = [];
     function free(x, y, rad, gap) {
@@ -107,6 +111,17 @@
       const off = pr + 18;
       def.bodies.push({ k: 'planet', x: Math.round(bx + ex * 0.5 - (ey / el) * off * side), y: Math.round(by + ey * 0.5 + (ex / el) * off * side), r: pr, c: COLS[colI++ % COLS.length] });
     }
+    if (theme === 'nebula') {   // a slow cloud somewhere along the way, near a planet it lets you hug
+      const p = place(72, 230, 470, 0);
+      if (p) def.nebulae.push({ x: p[0], y: p[1], r: Math.round(r(60, 85)), d: +r(1.6, 2.6).toFixed(2), c: ri(0, 2) });
+      planet(Math.round(r(18, 26)), 200, 480);
+    }
+    if (theme === 'jelly') {   // a jelly wall down one side for bank shots, sometimes a bumper too
+      const side = rnd() < 0.5 ? 0 : 1, x = side ? 340 : 20, y0 = Math.round(r(150, 220)), y1 = Math.round(r(400, 480));
+      def.pads.push([x, y0, x, y1, 12, 1]);
+      placed.push([x, (y0 + y1) / 2, (y1 - y0) / 2]);
+      if (rnd() < 0.6) { const p = place(20, 220, 460, 40); if (p) def.bodies.push({ k: 'jelly', x: p[0], y: p[1], r: 20 }); }
+    }
     if (rnd() < 0.35) {
       const p = place(11, 200, 480, 30);
       if (p) def.rocks.push([p[0], p[1], 11]);
@@ -158,7 +173,7 @@
     const name = ADJ[seed % ADJ.length] + ' ' + NOUN[(seed >>> 8) % NOUN.length];
     let fallback = null;
     for (let tries = 0; tries < 30; tries++) {
-      const def = candidate(rnd);
+      const def = candidate(rnd, key);
       const c = check(def);
       const frac = c.hits / c.total;
       if (c.hits >= 6 && c.bestRun >= 2 && frac <= 0.06 && c.bestSkim && !c.direct) {

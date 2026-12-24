@@ -28,15 +28,32 @@
 
   // ---------------------------------------------------------------- save
   const SAVE_KEY = 'orbit-golf-v1';
-  const save = { stars: {}, trail: 'ion', muted: false, daily: null, dailyWins: 0, tut: false };
+  const SIGHT_MAX = 3;   // Star Sight hints you can hold at once
+  const save = { stars: {}, trail: 'ion', muted: false, daily: null, dailyWins: 0, tut: false, sight: SIGHT_MAX, cons: [] };
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
     if (s && typeof s === 'object') Object.assign(save, s);
   } catch (e) { /* storage blocked: play without saving */ }
   if (!save.stars || typeof save.stars !== 'object') save.stars = {};
+  if (typeof save.sight !== 'number' || !(save.sight >= 0)) save.sight = SIGHT_MAX;
+  if (!Array.isArray(save.cons)) save.cons = [];
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ } }
   function totalStars() { let n = 0; for (const k in save.stars) n += save.stars[k] | 0; return n; }
+  function galaxyLevels(wi) { return LEVELS.filter(l => l.world === wi); }
+  function galaxyStars(wi) { return galaxyLevels(wi).reduce((a, l) => a + (save.stars[l.id] | 0), 0); }
+  function conDone(wi) { return galaxyLevels(wi).every(l => (save.stars[l.id] | 0) === 3); }
   function frontier() { let n = 1; while (n < LEVELS.length && (save.stars[n] | 0) > 0) n++; return n; }
+
+  // ---------------------------------------------------------------- constellations
+  // Each galaxy's courses are the stars of a constellation (points in a 100 x 64 box, one per course, in order).
+  // Three stars on every course of a galaxy lights the whole figure and unlocks its trail.
+  const CONST = [
+    { name: 'The Comet', pts: [[8, 56], [20, 50], [32, 43], [45, 37], [58, 31], [71, 27], [86, 21], [77, 9]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 5]] },
+    { name: 'The Phoenix', pts: [[50, 60], [50, 45], [29, 37], [8, 20], [50, 30], [92, 20], [71, 37], [50, 12]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 1], [4, 7], [1, 4]] },
+    { name: 'The Keyhole', pts: [[50, 60], [50, 46], [36, 38], [31, 22], [43, 9], [57, 9], [69, 22], [64, 38]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 1]] },
+    { name: 'The Kite', pts: [[30, 58], [44, 48], [50, 30], [27, 22], [52, 6], [74, 20]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 2]] },
+    { name: 'The Jellyfish', pts: [[26, 30], [50, 10], [74, 30], [36, 50], [50, 60], [64, 50]], lines: [[0, 1], [1, 2], [2, 0], [0, 3], [3, 4], [4, 5], [5, 2]] }
+  ];
 
   // ---------------------------------------------------------------- trails
   const TRAILS = [
@@ -46,10 +63,15 @@
     { id: 'nebula', name: 'Nebula', need: 35, stops: [[255, 225, 245], [255, 100, 190], [90, 130, 255]] },
     { id: 'prism', name: 'Prism', need: 55, prism: true },
     { id: 'gold', name: 'Gold Leaf', need: 80, stops: [[255, 252, 225], [255, 205, 70], [190, 110, 20]] },
-    { id: 'sunrise', name: 'Sunrise', daily: true, stops: [[255, 238, 160], [255, 120, 120], [160, 120, 255]] }
+    { id: 'sunrise', name: 'Sunrise', daily: true, stops: [[255, 238, 160], [255, 120, 120], [160, 120, 255]] },
+    { id: 'starlight', name: 'Starlight', con: 0, stops: [[255, 255, 255], [190, 215, 255], [110, 120, 255]] },
+    { id: 'phoenix', name: 'Phoenix', con: 1, stops: [[255, 255, 210], [255, 160, 50], [255, 50, 110]] },
+    { id: 'void', name: 'Void', con: 2, stops: [[210, 255, 255], [130, 80, 255], [40, 10, 90]] },
+    { id: 'kite', name: 'Skylark', con: 3, stops: [[255, 250, 220], [120, 230, 255], [255, 120, 200]] },
+    { id: 'jelly', name: 'Jellyfish', con: 4, stops: [[235, 255, 250], [110, 255, 220], [255, 100, 220]] }
   ];
   const trailById = id => TRAILS.find(t => t.id === id) || TRAILS[0];
-  const trailOpen = t => (t.daily ? (save.dailyWins | 0) > 0 : totalStars() >= t.need);
+  const trailOpen = t => (t.con != null ? conDone(t.con) : t.daily ? (save.dailyWins | 0) > 0 : totalStars() >= t.need);
   function hsl2rgb(h, s, l) {
     h = ((h % 360) + 360) % 360 / 360;
     const q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
@@ -69,8 +91,22 @@
   // ---------------------------------------------------------------- canvas
   const cv = $('game');
   const cx = cv.getContext('2d');
-  let W = 1, H = 1, DPR = 1, S = 1, OX = 0, OY = 0, bg = null, twinkles = [];
+  let W = 1, H = 1, DPR = 1, S = 1, OX = 0, OY = 0, twinkles = [];
   const cache = new Map();
+
+  // each galaxy has its own sky
+  const THEMES = [
+    { top: '#130e3c', mid: '#0a0a26', bot: '#04050e', neb: ['91,42,160', '27,90,140', '150,40,110', '40,60,150', '20,120,130'], dens: 1 },
+    { top: '#2c0f1d', mid: '#170a1b', bot: '#07040a', neb: ['175,60,40', '150,40,90', '140,85,20', '120,30,70', '170,95,40'], dens: 0.9 },
+    { top: '#09243a', mid: '#08132b', bot: '#03060f', neb: ['20,140,140', '140,40,150', '30,80,170', '90,40,150', '20,130,100'], dens: 1 },
+    { top: '#0b0f2e', mid: '#060818', bot: '#020309', neb: ['40,60,150', '60,40,120', '20,90,130', '30,40,110', '70,60,160'], dens: 1.8 },
+    { top: '#2a1040', mid: '#150a2e', bot: '#06040f', neb: ['210,60,170', '40,200,175', '120,70,230', '40,150,210', '235,90,150'], dens: 1.1 }
+  ];
+  const bgs = new Map();
+  function themeNow() {
+    if (G.screen === 'play') return G.mode === 'daily' ? 0 : LEVELS[G.idx].world;
+    return LEVELS[frontier() - 1].world;
+  }
 
   function resize() {
     DPR = Math.min(2, window.devicePixelRatio || 1);
@@ -79,24 +115,30 @@
     S = Math.min(W / K.W, H / K.H);
     OX = (W - K.W * S) / 2; OY = (H - K.H * S) / 2;
     cache.clear();
-    buildBackground();
+    bgs.clear();
+    buildTwinkles();
+  }
+  function bgFor(ti) {
+    let c = bgs.get(ti);
+    if (!c) { c = buildBackground(THEMES[ti] || THEMES[0], ti); bgs.set(ti, c); }
+    return c;
   }
 
-  function buildBackground() {
-    bg = document.createElement('canvas');
+  function buildBackground(th, ti) {
+    const bg = document.createElement('canvas');
     bg.width = cv.width; bg.height = cv.height;
-    const g = bg.getContext('2d'), w = bg.width, h = bg.height, rnd = mulberry(1234);
+    const g = bg.getContext('2d'), w = bg.width, h = bg.height, rnd = mulberry(1234 + ti * 77);
     let gr = g.createLinearGradient(0, 0, 0, h);
-    gr.addColorStop(0, '#130e3c'); gr.addColorStop(0.5, '#0a0a26'); gr.addColorStop(1, '#04050e');
+    gr.addColorStop(0, th.top); gr.addColorStop(0.5, th.mid); gr.addColorStop(1, th.bot);
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    const neb = ['91,42,160', '27,90,140', '150,40,110', '40,60,150', '20,120,130'];
+    const neb = th.neb;
     for (let i = 0; i < 7; i++) {
       const x = rnd() * w, y = rnd() * h, r = (0.25 + rnd() * 0.45) * Math.max(w, h), c = neb[i % neb.length];
       gr = g.createRadialGradient(x, y, 0, x, y, r);
       gr.addColorStop(0, `rgba(${c},0.22)`); gr.addColorStop(1, `rgba(${c},0)`);
       g.fillStyle = gr; g.fillRect(0, 0, w, h);
     }
-    const n = Math.round((W * H) / 2400);
+    const n = Math.round((W * H) / 2400 * th.dens);
     for (let i = 0; i < n; i++) {
       const x = rnd() * w, y = rnd() * h, s = DPR * (rnd() < 0.92 ? 0.5 + rnd() * 0.7 : 1.3 + rnd());
       g.globalAlpha = 0.2 + rnd() * 0.6;
@@ -105,6 +147,10 @@
       g.fillRect(x, y, s, s);
     }
     g.globalAlpha = 1;
+    return bg;
+  }
+  function buildTwinkles() {
+    const rnd = mulberry(99);
     twinkles = [];
     for (let i = 0; i < 46; i++) twinkles.push({ x: rnd() * W, y: rnd() * H, s: 1 + rnd() * 1.5, p: rnd() * TAU, f: 0.6 + rnd() * 1.8 });
   }
@@ -115,11 +161,11 @@
   const PAL = {
     teal: ['#a6f7ec', '#2ec4b6', '#0b4352'], coral: ['#ffd3c6', '#ff7f6b', '#6e1f33'], lilac: ['#e6dcff', '#a98bff', '#34266e'],
     sand: ['#fff1cc', '#e8b86b', '#5f3f1a'], mint: ['#d8ffe8', '#6fe3a0', '#1a5c40'], rose: ['#ffd4e6', '#ff6fa8', '#6e1b44'],
-    ice: ['#e8f8ff', '#8fd3ff', '#20486e'], moon: ['#f4f5fa', '#b4b8c8', '#383c4e'], rock: ['#cdbca8', '#7d6b5d', '#2c231d']
+    ice: ['#e8f8ff', '#8fd3ff', '#20486e'], jelly: ['#ffe6f7', '#ff7ad6', '#8a1f7c'], moon: ['#f4f5fa', '#b4b8c8', '#383c4e'], rock: ['#cdbca8', '#7d6b5d', '#2c231d']
   };
   const PLANET_ORDER = ['teal', 'coral', 'lilac', 'sand', 'mint', 'rose', 'ice'];
   const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).join(',');
-  const palOf = b => PAL[b.k === 'moon' ? 'moon' : b.k === 'rock' ? 'rock' : b.c] || PAL.teal;
+  const palOf = b => PAL[b.k === 'moon' ? 'moon' : b.k === 'rock' ? 'rock' : b.k === 'jelly' ? 'jelly' : b.c] || PAL.teal;
 
   function sprite(key, units, draw) {
     let c = cache.get(key);
@@ -222,13 +268,53 @@
     });
   }
 
+  function jellySprite(r) {
+    return sprite('jelly' + r, r * 2 + 4, (g, px) => {
+      const c0 = px / 2, R = c0 * (r * 2) / (r * 2 + 4), rnd = mulberry(r * 5 + 1);
+      let gr = g.createRadialGradient(c0, c0 + R * 0.2, R * 0.1, c0, c0, R);
+      gr.addColorStop(0, 'rgba(255,190,240,0.55)'); gr.addColorStop(0.75, 'rgba(255,110,215,0.75)'); gr.addColorStop(1, 'rgba(160,30,140,0.95)');
+      g.fillStyle = gr; g.beginPath(); g.arc(c0, c0, R, 0, TAU); g.fill();
+      for (let i = 0; i < 5; i++) {   // bubbles caught in the jelly
+        const a = rnd() * TAU, d = rnd() * R * 0.6, br = R * (0.06 + rnd() * 0.08);
+        g.strokeStyle = 'rgba(255,235,250,0.55)'; g.lineWidth = Math.max(1, px * 0.01);
+        g.beginPath(); g.arc(c0 + Math.cos(a) * d, c0 + Math.sin(a) * d, br, 0, TAU); g.stroke();
+      }
+      gr = g.createRadialGradient(c0 - R * 0.38, c0 - R * 0.42, 0, c0 - R * 0.38, c0 - R * 0.42, R * 0.5);
+      gr.addColorStop(0, 'rgba(255,255,255,0.85)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(c0, c0, R, 0, TAU); g.fill();
+      g.strokeStyle = 'rgba(255,215,245,0.9)'; g.lineWidth = Math.max(1, px * 0.02);
+      g.beginPath(); g.arc(c0, c0, R - g.lineWidth / 2, 0, TAU); g.stroke();
+    });
+  }
+  const NEB_COL = [['150,100,255', '255,110,210', '90,200,255'], ['60,225,200', '120,130,255', '255,140,220'], ['255,120,160', '255,190,110', '180,90,255']];
+  function nebulaSprite(n, i) {
+    const cols = NEB_COL[(n.c || i) % NEB_COL.length];
+    return sprite('neb' + n.r + '_' + (n.c || i), n.r * 2.2, (g, px) => {
+      const c0 = px / 2, k = px / (n.r * 2.2), rnd = mulberry(n.r * 13 + i * 7 + 3);
+      g.globalCompositeOperation = 'lighter';
+      for (let j = 0; j < 14; j++) {
+        const a = rnd() * TAU, d = Math.sqrt(rnd()) * n.r * 0.62 * k, br = n.r * k * (0.3 + rnd() * 0.32), col = cols[j % cols.length];
+        const x = c0 + Math.cos(a) * d, y = c0 + Math.sin(a) * d;
+        const gr = g.createRadialGradient(x, y, 0, x, y, br);
+        gr.addColorStop(0, `rgba(${col},0.2)`); gr.addColorStop(0.6, `rgba(${col},0.08)`); gr.addColorStop(1, `rgba(${col},0)`);
+        g.fillStyle = gr; g.fillRect(0, 0, px, px);
+      }
+      for (let j = 0; j < 40; j++) {   // specks of dust
+        const a = rnd() * TAU, d = Math.sqrt(rnd()) * n.r * 0.85 * k;
+        g.fillStyle = `rgba(255,255,255,${0.15 + rnd() * 0.35})`;
+        g.fillRect(c0 + Math.cos(a) * d, c0 + Math.sin(a) * d, Math.max(1, px * 0.006), Math.max(1, px * 0.006));
+      }
+    });
+  }
+
   // ---------------------------------------------------------------- state
   const G = {
     screen: 'title', mode: 'level', idx: 0, def: null, world: null, clock: 0,
     phase: 'aim', flight: null, drag: null, attempts: 0,
     trail: [], ghost: [], ghostNew: [], preview: [], previewEnd: null,
     cometX: 0, cometY: 0, sink: null, endT: 0, introT: 9, time: 0,
-    shake: 0, flash: 0, flashRGB: '255,255,255', goalFlash: 0, lastEnd: null
+    shake: 0, flash: 0, flashRGB: '255,255,255', goalFlash: 0, lastEnd: null,
+    sightOn: false, sightEnd: 0, sightPts: [], sightRes: null, pickOrder: [], dustLine: null
   };
   const parts = [], pops = [], rings = [], EV = [];
   let dailyDef = null, dailyKey = null;
@@ -248,6 +334,7 @@
     let i = 0;
     w.bodies.forEach((b, k) => {
       if (b.k === 'planet' && !b.c) b.c = PLANET_ORDER[i++ % PLANET_ORDER.length];
+      b.hitT = -9;
       if (!b.seed) b.seed = k * 7 + 3;
     });
   }
@@ -257,7 +344,7 @@
     G.mode = mode; G.idx = idx; G.def = def;
     G.world = P.build(def);
     colorize(G.world);
-    G.attempts = 0; G.ghost = []; G.introT = 0;
+    G.attempts = 0; G.ghost = []; G.introT = 0; G.sightOn = false; G.sightUsed = false;
     parts.length = 0; rings.length = 0;
     showScreen('play');
     resetShot();
@@ -278,7 +365,7 @@
   function resetShot() {
     G.clock = 0; P.setTime(G.world, 0);
     G.phase = 'aim'; G.flight = null; G.drag = null; G.sink = null;
-    G.trail.length = 0; G.preview.length = 0; pops.length = 0;
+    G.trail.length = 0; G.preview.length = 0; pops.length = 0; G.sightPts.length = 0; G.dustLine = null;
     G.cometX = G.def.tee[0]; G.cometY = G.def.tee[1];
     $('banner').hidden = true; $('win').hidden = true;
     updateHUD(); updateHint();
@@ -292,7 +379,8 @@
     const v = P.launchVel(ang, power);
     G.flight = new P.Flight(G.world, G.clock, v[0], v[1]);
     G.phase = 'fly'; G.attempts++; G.minGoal = 1e9;
-    G.trail.length = 0; G.ghostNew = [];
+    G.trail.length = 0; G.ghostNew = []; G.pickOrder = []; G.dustLine = null;
+    if (G.sightOn) { G.sightOn = false; G.sightPts.length = 0; }   // Star Sight lasts for one shot
     AU.play('launch', power); buzz(12);
     G.shake = Math.max(G.shake, 1.5 + power * 3);
     const t = G.def.tee, c = trailRGB(trailById(save.trail), 0.4, G.time);
@@ -354,20 +442,35 @@
     rings.push({ x: g.cx, y: g.cy, t: 0, max: 0.7, r0: 10, r1: 110, rgb: '255,200,140', w: 4 });
     const before = totalStars(), unlocked = [];
     let best = n;
+    const notes = [];
+    let lit = null;
     if (G.mode === 'level') {
       const id = G.def.id, prev = save.stars[id] | 0;
       if (n > prev) save.stars[id] = n;
       best = Math.max(prev, n);
       const after = totalStars();
-      TRAILS.forEach(t => { if (!t.daily && t.need > before && t.need <= after) unlocked.push(t.name); });
+      TRAILS.forEach(t => { if (!t.daily && t.con == null && t.need > before && t.need <= after) unlocked.push(t.name); });
+      if (n === 3 && prev < 3 && !G.sightUsed && save.sight < SIGHT_MAX) { save.sight++; notes.push('+1 Star Sight'); }   // no refund for a sighted course
+      const wi = G.def.world;
+      if (conDone(wi) && save.cons.indexOf(wi) < 0) {
+        save.cons.push(wi); lit = wi;
+        const t = TRAILS.find(t => t.con === wi);
+        if (t) unlocked.push(t.name);
+      }
     } else {
       const d = save.daily;
       d.stars = Math.max(d.stars | 0, n); best = d.stars;
       if (d.cleared && (save.dailyWins | 0) === 1 && !d.toldSunrise) { d.toldSunrise = true; unlocked.push('Sunrise'); }
+      if (d.cleared && !d.sightGiven) { d.sightGiven = true; if (save.sight < SIGHT_MAX) { save.sight++; notes.push('+1 Star Sight'); } }
     }
     persist();
     showWin(got, best, npk, f.npick);
-    if (unlocked.length) setTimeout(() => { AU.play('unlock'); toast('New trail unlocked: ' + unlocked.join(', ')); }, 1100);
+    setTimeout(() => {
+      if (lit != null) { AU.play('constellation'); buzz([20, 40, 20, 40, 60]); toast(CONST[lit].name + ' is lit up!'); }
+      else if (unlocked.length) AU.play('unlock');
+      if (unlocked.length) toast('New trail unlocked: ' + unlocked.join(', '));
+      notes.forEach(t => toast(t));
+    }, 1100);
   }
 
   function recordDaily(outcome) {
@@ -406,6 +509,12 @@
       AU.play('pick', f.npick - 1); buzz(10);
       burst(ev.p.x, ev.p.y, 18, 130, '255,216,77', 0.7, 2.2);
       rings.push({ x: ev.p.x, y: ev.p.y, t: 0, max: 0.4, r0: 4, r1: 30, rgb: '255,216,77', w: 2 });
+      G.pickOrder.push(ev.p);
+      if (G.pickOrder.length >= 2 && f.npick === G.world.picks.length) {   // every stardust caught: they join into a little constellation
+        G.dustLine = { pts: G.pickOrder.slice(), t: G.time };
+        setTimeout(() => AU.play('unlock'), 120);
+        pop('Constellation!', ev.p.x, ev.p.y - 40, '#ffe9a8');
+      }
       updateHUD();
     } else if (ev.e === 'worm') {
       G.trail.push(NaN, NaN);
@@ -415,6 +524,17 @@
       burst(ev.to.x, ev.to.y, 18, 140, col[1], 0.7, 2.2);
       rings.push({ x: ev.to.x, y: ev.to.y, t: 0, max: 0.4, r0: 6, r1: 34, rgb: col[1], w: 2 });
       AU.play('worm'); buzz(12);
+    } else if (ev.e === 'bounce') {
+      const b = ev.b;
+      b.hitT = G.time; b.hx = ev.hx; b.hy = ev.hy;
+      AU.play('bounce', ev.v); buzz(10);
+      burst(ev.x, ev.y, 12, 110, '255,140,220', 0.5, 2);
+      rings.push({ x: ev.hx, y: ev.hy, t: 0, max: 0.3, r0: 4, r1: 24, rgb: '255,150,230', w: 2 });
+      if (f.bounces <= 3) pop(['Boing!', 'Boing!!', 'Boinng!!!'][f.bounces - 1], ev.x, ev.y - 16, '#ff9be6');
+      G.shake = Math.max(G.shake, 2);
+    } else if (ev.e === 'neb') {
+      ev.nb.hitT = G.time;
+      AU.play('neb');
     } else if (ev.e === 'field') {
       ev.f.hitT = G.time;
       AU.play('field'); buzz(6);
@@ -503,16 +623,45 @@
     } else if ((G.phase === 'win' || G.phase === 'fail') && G.trail.length) {
       G.trail.splice(0, 4);
     }
+    if (G.sightOn && G.time > G.sightEnd) { G.sightOn = false; G.sightPts.length = 0; updateHUD(); updateHint(); }
     const d = G.drag;
     if (G.phase === 'aim' && d && d.power >= K.MIN_POWER) {
       const v = P.launchVel(d.ang, d.power);
       G.previewEnd = P.preview(G.world, G.clock, v[0], v[1], PREVIEW_STEPS, 6, G.preview);
+      if (G.sightOn) sightPath(v);
     } else G.preview.length = 0;
     // a moving comet sheds sparks
     if (G.phase === 'fly' && Math.random() < 0.6) {
       const c = trailRGB(trailById(save.trail), 0.3 + Math.random() * 0.5, G.time);
       spawn(G.cometX, G.cometY, (Math.random() - 0.5) * 40 - G.flight.vx * 0.05, (Math.random() - 0.5) * 40 - G.flight.vy * 0.05, 0.4 + Math.random() * 0.3, 0.8 + Math.random() * 1.4, c.join(','), 1.5);
     }
+  }
+
+  // Star Sight: the whole flight of the shot you are aiming, with what it would earn
+  function sightPath(v) {
+    const f = new P.Flight(G.world, G.clock, v[0], v[1]), out = G.sightPts;
+    out.length = 0;
+    let lx = f.x, ly = f.y;
+    while (!f.end) {
+      f.step(null);
+      if (f.n % 3 === 0 || f.end) {
+        if (Math.abs(f.x - lx) + Math.abs(f.y - ly) > 40) out.push(NaN, NaN);   // a wormhole jump
+        out.push(f.x, f.y); lx = f.x; ly = f.y;
+      }
+    }
+    P.setTime(G.world, G.clock * K.DT);
+    G.sightRes = { end: f.end, x: f.x, y: f.y, stars: f.end === 'goal' ? 1 + (f.npick === G.world.picks.length ? 1 : 0) + (f.skim > 0 ? 1 : 0) : 0 };
+  }
+  function useSight() {
+    if (G.screen !== 'play' || G.mode !== 'level' || G.phase === 'fly' || G.phase === 'sink' || G.phase === 'win') return;
+    if (G.sightOn) return;
+    if (save.sight <= 0) { toast('No Star Sight left. Earn one with each new 3-star course'); return; }
+    if (G.phase === 'fail') resetShot();
+    save.sight--; save.sightTip = true; persist();
+    G.sightOn = true; G.sightEnd = G.time + 15; G.sightUsed = true;
+    AU.play('sight'); buzz(15);
+    toast('Star Sight on for 15 seconds');
+    updateHUD(); updateHint();
   }
 
   function updateMenu() {
@@ -561,7 +710,7 @@
   function render() {
     cx.setTransform(1, 0, 0, 1, 0, 0);
     cx.globalCompositeOperation = 'source-over';
-    cx.drawImage(bg, 0, 0);
+    cx.drawImage(bgFor(themeNow()), 0, 0);
     cx.setTransform(DPR, 0, 0, DPR, 0, 0);
     cx.fillStyle = '#fff';
     for (const t of twinkles) {
@@ -610,6 +759,7 @@
       }
     }
     cx.setLineDash([]);
+    for (let i = 0; i < w.nebulae.length; i++) drawNebula(w.nebulae[i], i, time);
     for (const f of w.fields) drawField(f, time);
     drawWorms(w, time);
     // gravity wells pulse inward
@@ -619,14 +769,17 @@
       if (b.k === 'goal' || b.m <= 0) continue;
       const sc = popScale(i);
       if (sc < 1) continue;
-      const reach = b.cr + 14 + Math.sqrt(b.m) / 26, rgb = b.k === 'sun' ? '255,170,70' : hexRGB(palOf(b)[0]);
+      const pul = b.k === 'pulsar', reach = b.cr + 14 + Math.sqrt(pul ? b.m0 : b.m) / 26;
+      const rgb = b.k === 'sun' ? '255,170,70' : pul ? '150,235,255' : hexRGB(palOf(b)[0]);
+      const amp = b.k === 'sun' ? 0.3 : pul ? 0.04 + 0.4 * b.str : 0.22, spd = pul ? 0.42 + 1.2 * b.str : 0.42;
       for (let k = 0; k < 2; k++) {
-        const u = (time * 0.42 + i * 0.37 + k * 0.5) % 1;
-        cx.strokeStyle = `rgba(${rgb},${Math.sin(u * Math.PI) * (b.k === 'sun' ? 0.3 : 0.22)})`;
+        const u = (time * spd + i * 0.37 + k * 0.5) % 1;
+        cx.strokeStyle = `rgba(${rgb},${Math.sin(u * Math.PI) * amp})`;
         cx.beginPath(); cx.arc(b.cx, b.cy, lerp(reach, b.cr + 3, u), 0, TAU); cx.stroke();
       }
     }
     for (const a of w.arcs) drawArc(a, time);
+    for (const p of w.pads) drawPad(p, time);
     for (let i = 0; i < w.bodies.length; i++) drawBody(w.bodies[i], i, time);
     drawGoal(w.goal, time);
   }
@@ -654,6 +807,17 @@
       cx.beginPath(); cx.arc(x, y, b.cr * sc, 0, TAU); cx.stroke();
       cx.setLineDash([]); cx.lineDashOffset = 0;
       cx.drawImage(sunSprite(b), x - r - sc, y - r - sc, (b.r * 2 + 2) * sc, (b.r * 2 + 2) * sc);
+    } else if (b.k === 'jelly') {
+      const e = G.time - (b.hitT || -9), wob = e < 0.6 ? Math.exp(-e * 7) * Math.sin(e * 38) * 0.22 : 0;
+      let ang = 0;
+      if (e < 0.6 && b.hx != null) ang = Math.atan2(b.hy - y, b.hx - x);
+      cx.globalCompositeOperation = 'lighter'; glow('255,110,215', x, y, r * 1.7, 0.3 + (e < 0.3 ? (0.3 - e) * 2 : 0)); cx.globalCompositeOperation = 'source-over';
+      const s = (b.r * 2 + 4) * sc;
+      cx.save(); cx.translate(x, y); cx.rotate(ang); cx.scale(1 - wob, 1 + wob); cx.rotate(-ang);
+      cx.drawImage(jellySprite(b.r), -s / 2, -s / 2, s, s);
+      cx.restore();
+    } else if (b.k === 'pulsar') {
+      drawPulsar(b, x, y, sc, time);
     } else if (b.k === 'rock') {
       const spr = rockSprite(b), s = b.r * 2.3 * sc;
       cx.save(); cx.translate(x, y); cx.rotate(time * ((b.seed % 5) - 2) * 0.35 + b.seed);
@@ -665,6 +829,73 @@
       const s = (b.r * 2 + 4) * sc;
       cx.drawImage(planetSprite(b), x - s / 2, y - s / 2, s, s);
     }
+  }
+
+  function drawNebula(n, i, time) {
+    const spr = nebulaSprite(n, i), s = n.r * 2.2, hit = n.hitT ? Math.max(0, 1 - (G.time - n.hitT) * 1.5) : 0;
+    cx.save(); cx.translate(n.x, n.y); cx.rotate(time * 0.05 + i);
+    const br = 1 + 0.03 * Math.sin(time * 0.9 + i);
+    cx.globalCompositeOperation = 'lighter';
+    cx.globalAlpha = 0.85 + hit * 0.15;
+    cx.drawImage(spr, -s / 2 * br, -s / 2 * br, s * br, s * br);
+    cx.restore();
+    cx.globalAlpha = 1;
+    // slow motes drift through the gas: a hint that things move slowly in here
+    cx.fillStyle = 'rgba(230,240,255,0.5)';
+    for (let k = 0; k < 9; k++) {
+      const a = k * 2.39996 + time * 0.12 * (k % 2 ? 1 : -1), d = n.r * (0.25 + ((k * 0.37) % 0.6));
+      cx.fillRect(n.x + Math.cos(a) * d - 1, n.y + Math.sin(a) * d - 1, 2, 2);
+    }
+    cx.globalCompositeOperation = 'source-over';
+  }
+
+  function drawPad(p, time) {
+    const e = G.time - (p.hitT || -9), dx = p.x1 - p.x0, dy = p.y1 - p.y0, len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len, ny = dx / len;
+    cx.lineCap = 'round';
+    cx.globalCompositeOperation = 'lighter';
+    cx.strokeStyle = `rgba(255,110,215,${0.18 + (e < 0.4 ? (0.4 - e) : 0)})`; cx.lineWidth = p.r * 2 + 10;
+    cx.beginPath(); cx.moveTo(p.x0, p.y0); cx.lineTo(p.x1, p.y1); cx.stroke();
+    cx.globalCompositeOperation = 'source-over';
+    cx.strokeStyle = 'rgba(190,40,160,0.95)'; cx.lineWidth = p.r * 2;
+    cx.beginPath(); cx.moveTo(p.x0, p.y0); cx.lineTo(p.x1, p.y1); cx.stroke();
+    cx.strokeStyle = 'rgba(255,120,220,0.9)'; cx.lineWidth = p.r * 1.45;
+    cx.beginPath(); cx.moveTo(p.x0, p.y0); cx.lineTo(p.x1, p.y1); cx.stroke();
+    cx.strokeStyle = 'rgba(255,225,248,0.7)'; cx.lineWidth = p.r * 0.35;
+    cx.beginPath(); cx.moveTo(p.x0 - nx * p.r * 0.4, p.y0 - ny * p.r * 0.4); cx.lineTo(p.x1 - nx * p.r * 0.4, p.y1 - ny * p.r * 0.4); cx.stroke();
+    cx.strokeStyle = 'rgba(255,235,250,0.5)'; cx.lineWidth = 1;   // bubbles drift along the pad
+    for (let k = 0; k < len / 26; k++) {
+      const u = ((k * 0.618 + time * 0.04) % 1), bx = p.x0 + dx * u + nx * Math.sin(k * 3 + time) * p.r * 0.4, by = p.y0 + dy * u + ny * Math.sin(k * 3 + time) * p.r * 0.4;
+      cx.beginPath(); cx.arc(bx, by, 1.5 + (k % 3), 0, TAU); cx.stroke();
+    }
+    if (e < 0.5 && p.hx != null) {   // the wall wobbles where it was hit
+      const a = Math.exp(-e * 6), wob = Math.sin(e * 34) * a;
+      cx.fillStyle = `rgba(255,140,225,${0.8 * a})`;
+      cx.beginPath(); cx.ellipse(p.hx, p.hy, p.r * (1.1 + 0.25 * wob), p.r * (1.1 - 0.2 * wob), Math.atan2(dy, dx), 0, TAU); cx.fill();
+    }
+  }
+
+  function drawPulsar(b, x, y, sc, time) {
+    const st = b.str, rr = b.r * sc;
+    cx.globalCompositeOperation = 'lighter';
+    glow('120,220,255', x, y, (18 + 46 * st) * sc, 0.25 + 0.75 * st);
+    // two lighthouse beams sweep around; they blaze when the pull is on
+    const a0 = time * 2.2 + b.seed;
+    for (const side of [0, Math.PI]) {
+      const a = a0 + side, L = (40 + 70 * st) * sc, w = 0.16;
+      const gr = cx.createLinearGradient(x, y, x + Math.cos(a) * L, y + Math.sin(a) * L);
+      gr.addColorStop(0, `rgba(200,245,255,${0.15 + 0.6 * st})`); gr.addColorStop(1, 'rgba(200,245,255,0)');
+      cx.fillStyle = gr;
+      cx.beginPath(); cx.moveTo(x, y);
+      cx.lineTo(x + Math.cos(a - w) * L, y + Math.sin(a - w) * L); cx.lineTo(x + Math.cos(a + w) * L, y + Math.sin(a + w) * L);
+      cx.closePath(); cx.fill();
+    }
+    glow('255,255,255', x, y, rr * (1.6 + st), 0.9);
+    cx.globalCompositeOperation = 'source-over';
+    cx.fillStyle = '#f4fcff';
+    cx.beginPath(); cx.arc(x, y, rr * 0.75, 0, TAU); cx.fill();
+    cx.strokeStyle = `rgba(150,235,255,${0.5 + 0.5 * st})`; cx.lineWidth = 1.6;
+    cx.beginPath(); cx.arc(x, y, rr + 2 + st * 2, 0, TAU); cx.stroke();
   }
 
   function drawGoal(g, time) {
@@ -833,6 +1064,8 @@
       }
     }
     drawTee(t, G.phase === 'aim' && !d);
+    if (G.sightOn && G.phase === 'aim') drawSight(t);
+    if (G.dustLine) drawDustLine();
     if (G.phase === 'aim') {
       if (d && d.power >= K.MIN_POWER) {
         const p = d.power, hue = lerp(185, 8, p), col = `hsl(${hue},100%,66%)`;
@@ -870,6 +1103,56 @@
     drawTrail(G.trail, trailById(save.trail));
     if (G.phase === 'fly') drawComet(G.cometX, G.cometY, 1);
     else if (G.phase === 'sink') drawComet(G.cometX, G.cometY, Math.max(0.2, 1 - G.sink.t / 0.6));
+  }
+
+  function drawSight(t) {
+    const left = Math.max(0, G.sightEnd - G.time) / 15;
+    cx.strokeStyle = 'rgba(255,226,122,0.85)'; cx.lineWidth = 2.5; cx.lineCap = 'round';   // time left, around the tee
+    cx.beginPath(); cx.arc(t[0], t[1], 36, -Math.PI / 2, -Math.PI / 2 + left * TAU); cx.stroke();
+    const pts = G.sightPts, n = pts.length / 2;
+    if (!G.drag || n < 2) return;
+    cx.globalCompositeOperation = 'lighter';
+    for (let i = 1; i < n; i++) {
+      const x0 = pts[i * 2 - 2], y0 = pts[i * 2 - 1], x1 = pts[i * 2], y1 = pts[i * 2 + 1];
+      if (x0 !== x0 || x1 !== x1) continue;
+      const u = i / n, pulse = 0.5 + 0.5 * Math.sin(G.time * 6 - i * 0.15);
+      cx.strokeStyle = `rgba(255,220,110,${(0.55 - u * 0.3) * (0.6 + 0.4 * pulse)})`;
+      cx.lineWidth = 2.2;
+      cx.beginPath(); cx.moveTo(x0, y0); cx.lineTo(x1, y1); cx.stroke();
+    }
+    cx.globalCompositeOperation = 'source-over';
+    const res = G.sightRes;
+    if (!res) return;
+    if (res.end === 'goal') {
+      const g = G.world.goal;
+      cx.strokeStyle = 'rgba(255,230,140,0.95)'; cx.lineWidth = 3;
+      cx.beginPath(); cx.arc(g.cx, g.cy, g.r + 8 + 3 * Math.sin(G.time * 8), 0, TAU); cx.stroke();
+      cx.font = '700 18px Fredoka, ui-rounded, system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.lineWidth = 4; cx.strokeStyle = 'rgba(5,4,20,0.85)';
+      const txt = '\u2605'.repeat(res.stars) + '\u2606'.repeat(3 - res.stars), ty = g.cy + g.r + 26 > 620 ? g.cy - g.r - 22 : g.cy + g.r + 22;
+      cx.strokeText(txt, g.cx, ty); cx.fillStyle = '#ffd84d'; cx.fillText(txt, g.cx, ty);
+    } else {
+      cx.strokeStyle = '#ff6a6a'; cx.lineWidth = 2.4;
+      cx.beginPath(); cx.moveTo(res.x - 6, res.y - 6); cx.lineTo(res.x + 6, res.y + 6); cx.moveTo(res.x + 6, res.y - 6); cx.lineTo(res.x - 6, res.y + 6); cx.stroke();
+    }
+  }
+
+  function drawDustLine() {
+    const L = G.dustLine, e = G.time - L.t;
+    if (e > 3) { G.dustLine = null; return; }
+    const grow = Math.min(1, e / 0.5), a = e < 2.2 ? 1 : 1 - (e - 2.2) / 0.8, P2 = L.pts;
+    cx.globalCompositeOperation = 'lighter';
+    cx.strokeStyle = `rgba(255,226,140,${0.75 * a})`; cx.lineWidth = 1.8; cx.lineCap = 'round';
+    cx.setLineDash([5, 4]); cx.lineDashOffset = -G.time * 20;
+    const segs = (P2.length - 1) * grow;
+    cx.beginPath(); cx.moveTo(P2[0].x, P2[0].y);
+    for (let i = 1; i < P2.length && i - 1 < segs; i++) {
+      const k = Math.min(1, segs - (i - 1));
+      cx.lineTo(lerp(P2[i - 1].x, P2[i].x, k), lerp(P2[i - 1].y, P2[i].y, k));
+    }
+    cx.stroke(); cx.setLineDash([]); cx.lineDashOffset = 0;
+    for (const p of P2) glow('255,216,77', p.x, p.y, 16, 0.8 * a);
+    cx.globalCompositeOperation = 'source-over';
   }
 
   function drawTutorial(t) {
@@ -985,25 +1268,35 @@
   }
 
   function buildLevels() {
-    const fr = frontier();
+    const fr = frontier(), nextId = LEVELS.every(l => (save.stars[l.id] | 0) > 0) ? -1 : fr;
     $('l-stars').textContent = totalStars() + ' / ' + LEVELS.length * 3;
     $('lv-list').innerHTML = WORLDS.map((w, wi) => {
-      const ls = LEVELS.filter(l => l.world === wi);
-      const got = ls.reduce((a, l) => a + (save.stars[l.id] | 0), 0);
-      return `<div class="world"><h3>${w.name}<span>\u2605 ${got} / ${ls.length * 3}</span></h3><p>${w.sub}</p><div class="grid">` +
-        ls.map(l => {
-          const s = save.stars[l.id] | 0, open = l.id <= fr;
-          return `<button class="lv${l.id === fr ? ' next' : ''}${s ? ' done' : ''}" data-i="${l.id - 1}"${open ? '' : ' disabled'} aria-label="Course ${l.id}, ${l.name}${open ? ', ' + s + ' stars' : ', locked'}">` +
-            (open ? l.id : LOCK) + `<span class="st">${starStr(s)}</span></button>`;
-        }).join('') + '</div></div>';
+      const ls = galaxyLevels(wi), C = CONST[wi], got = galaxyStars(wi), done = conDone(wi), th = THEMES[wi] || THEMES[0];
+      const open = ls[0].id <= fr, left = ls.length * 3 - got;
+      const lines = C.lines.map(([a, b]) => {
+        const sa = save.stars[ls[a].id] | 0, sb = save.stars[ls[b].id] | 0;
+        const cls = sa === 3 && sb === 3 ? ' gold' : sa && sb ? ' on' : '';
+        return `<line class="ln${cls}" x1="${C.pts[a][0]}" y1="${C.pts[a][1]}" x2="${C.pts[b][0]}" y2="${C.pts[b][1]}"/>`;
+      }).join('');
+      const stars = ls.map((l, k) => {
+        const s = save.stars[l.id] | 0, op = l.id <= fr, p = C.pts[k];
+        return `<button class="ls${s === 3 ? ' done' : s ? ' lit' : ''}${l.id === nextId ? ' next' : ''}" style="left:${p[0]}%;top:${(p[1] / 64 * 100).toFixed(2)}%" data-i="${l.id - 1}"${op ? '' : ' disabled'} aria-label="Course ${l.id}, ${l.name}${op ? ', ' + s + ' stars' : ', locked'}">` +
+          (op ? l.id : LOCK) + (op ? `<span class="pips">${starStr(s)}</span>` : '') + '</button>';
+      }).join('');
+      const con = done ? '\u2726 ' + C.name + ' is lit up' : C.name + ' \u00b7 ' + left + ' more \u2605 to light it';
+      return `<div class="gal${done ? ' done' : ''}${open ? '' : ' locked'}" style="background:radial-gradient(110% 80% at 85% 0%,rgba(${th.neb[0]},.38),rgba(0,0,0,0) 62%),radial-gradient(90% 70% at 0% 100%,rgba(${th.neb[1]},.25),rgba(0,0,0,0) 60%),linear-gradient(165deg,${th.top},${th.bot})">` +
+        `<h3>${w.name}<span>\u2605 ${got} / ${ls.length * 3}</span></h3><p class="sub">${w.sub}</p><p class="con">${con}</p>` +
+        `<div class="map"><svg viewBox="0 0 100 64" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${stars}</div></div>`;
     }).join('');
+    const nx = $('lv-list').querySelector('.ls.next');
+    if (nx) requestAnimationFrame(() => { try { nx.closest('.gal').scrollIntoView({ block: 'center' }); } catch (e) { /* fine */ } });
   }
 
   function buildTrails() {
     $('tr-stars').textContent = totalStars() + ' / ' + LEVELS.length * 3;
     $('tr-list').innerHTML = TRAILS.map(t => {
       const open = trailOpen(t), sel = save.trail === t.id;
-      const req = t.daily ? 'Clear any Daily Course' : t.need ? '\u2605 ' + t.need + ' stars' : 'Starter trail';
+      const req = t.con != null ? 'Light up ' + CONST[t.con].name : t.daily ? 'Clear any Daily Course' : t.need ? '\u2605 ' + t.need + ' stars' : 'Starter trail';
       return `<button class="trail${sel ? ' sel' : ''}" data-t="${t.id}"${open ? '' : ' disabled'}>` +
         `<span class="sw" style="background:${trailCSS(t)}"></span><span class="nm">${t.name}<small>${open ? (sel ? 'Equipped' : 'Tap to equip') : req}</small></span>` +
         (open ? '' : LOCK) + '</button>';
@@ -1064,6 +1357,15 @@
       : G.attempts + (G.phase === 'aim' ? 1 : 0);
     const shot = 'Shot ' + Math.max(1, n);
     $('hud-sub').textContent = (npk ? '\u2726 ' + got + '/' + npk + '  \u00b7  ' : '') + shot;
+    // Star Sight appears once you have missed a course three times this visit
+    const sb = $('b-sight'), show = G.mode === 'level' && !G.sightOn && (G.phase === 'aim' || G.phase === 'fail') && G.attempts >= 3;
+    sb.hidden = !show;
+    if (show) {
+      $('sight-n').textContent = save.sight;
+      sb.classList.toggle('ready', save.sight > 0);
+      sb.classList.toggle('empty', save.sight <= 0);
+      sb.setAttribute('aria-label', 'Star Sight, ' + save.sight + ' left');
+    }
   }
   function updateHint() {
     const h = $('hint');
@@ -1072,6 +1374,8 @@
       if (G.mode === 'level' && G.idx === 0 && G.attempts === 0) text = 'Drag back anywhere, then let go';
       else if (G.def.hint && G.attempts < 3) text = G.def.hint;
       else if (G.attempts === 1 && G.mode === 'daily') text = 'Your last path stays faint. Adjust and fire';
+      if (G.sightOn) text = 'Star Sight is on: drag to see the whole path';
+      else if (G.mode === 'level' && G.attempts >= 3 && !save.sightTip && save.sight > 0) text = 'Stuck? Tap the eye for Star Sight';
     } else if (G.phase === 'fly' && G.attempts <= 2 && G.mode === 'level' && G.idx < 2) text = 'Tap to retry at any time';
     h.textContent = text;
     h.hidden = !text;
@@ -1112,12 +1416,19 @@
   }
 
   let toastTimer = 0;
+  const toastQ = [];
   function toast(text) {
+    if (toastQ.indexOf(text) >= 0) return;
+    toastQ.push(text);
+    if (toastQ.length === 1) showToast();
+  }
+  function showToast() {
     const t = $('toast');
-    t.textContent = text; t.hidden = false;
+    if (!toastQ.length) { t.hidden = true; return; }
+    t.textContent = toastQ[0]; t.hidden = false;
     t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.hidden = true; }, 2200);
+    toastTimer = setTimeout(() => { toastQ.shift(); showToast(); }, 2200);
   }
 
   function backFromPlay() { showScreen(G.mode === 'daily' ? 'daily' : 'levels'); }
@@ -1132,6 +1443,7 @@
   click('b-sound', () => { save.muted = !save.muted; AU.setMuted(save.muted); persist(); soundIcon(); });
   click('b-menu', backFromPlay);
   click('b-retry', abortShot);
+  $('b-sight').addEventListener('click', () => { AU.init(); useSight(); });
   click('d-play', playDaily);
   click('d-copy', copyResult);
   click('w-retry', resetShot);
@@ -1143,7 +1455,7 @@
   });
   document.querySelectorAll('.b-back').forEach(b => b.addEventListener('click', () => { AU.play('ui'); showScreen('title'); }));
   $('lv-list').addEventListener('click', e => {
-    const b = e.target.closest('.lv');
+    const b = e.target.closest('.ls');
     if (!b || b.disabled) return;
     AU.init(); AU.play('ui');
     startLevel(+b.dataset.i);
@@ -1168,6 +1480,12 @@
     $('loading').hidden = true;
     if (data.screen === 'play') { if (data.mode === 'daily') playDaily(); else startLevel(data.idx | 0); }
     else showScreen(SCREENS[data.screen] ? data.screen : 'title');
+    let fresh = 0;
+    WORLDS.forEach((w, wi) => { if (conDone(wi) && save.cons.indexOf(wi) < 0) { save.cons.push(wi); fresh++; } });
+    if (fresh) {
+      persist();
+      setTimeout(() => toast('Your stars lit up ' + fresh + (fresh > 1 ? ' constellations' : ' constellation') + '! New trails unlocked'), 700);
+    }
     requestAnimationFrame(frame);
   }
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
@@ -1177,5 +1495,5 @@
     for (let t = 0; t < sec; t += 1 / 60) { G.time += 1 / 60; if (G.screen === 'play') updatePlay(1 / 60); updateFx(1 / 60); }
     render();
   }
-  window.OrbitGolf = { G, startLevel, playDaily, launch, resetShot, abortShot, advance, save };
+  window.OrbitGolf = { G, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, showScreen };
 })();

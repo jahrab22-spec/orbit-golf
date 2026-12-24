@@ -58,6 +58,28 @@ svg{display:block}
 .lv.done{background:rgba(40,30,90,.9)}
 .lv:disabled{opacity:.42;cursor:default}
 .lv svg{width:18px;height:18px;opacity:.7}
+/* star map: each galaxy's courses form a constellation */
+.gal{width:100%;margin:10px 0 14px;border-radius:22px;padding:14px 14px 18px;border:1.5px solid var(--line);background:rgba(24,22,64,.85);position:relative}
+.gal.done{border-color:rgba(255,205,120,.75);box-shadow:0 0 24px rgba(255,190,90,.22)}
+.gal h3{margin:0;font-size:19px;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.gal h3 span{font-size:15px;color:var(--dim);font-weight:500;white-space:nowrap}
+.gal .sub{margin:0;color:var(--dim);font-size:14px}
+.gal .con{margin:2px 0 0;font-size:14px;color:#ffd98f}
+.gal.locked .map{opacity:.45}
+.map{position:relative;width:100%;aspect-ratio:100/64;margin-top:8px}
+.map svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.map .ln{stroke:rgba(200,210,255,.16);stroke-width:.45;stroke-linecap:round}
+.map .ln.on{stroke:rgba(215,230,255,.55)}
+.map .ln.gold{stroke:#ffd27a;stroke-width:.6;filter:drop-shadow(0 0 1.2px rgba(255,200,100,.9))}
+.ls{position:absolute;transform:translate(-50%,-50%);width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-size:16px;font-weight:700;color:#fff;background:radial-gradient(circle,rgba(255,255,255,.16),rgba(20,18,56,.9) 70%);border:1.5px solid rgba(200,210,255,.4)}
+.ls .pips{position:absolute;top:100%;left:50%;transform:translate(-50%,2px);font-size:10px;letter-spacing:.5px;color:rgba(255,255,255,.28);white-space:nowrap;line-height:1}
+.ls .pips b{color:var(--or);font-weight:600}
+.ls.lit{background:radial-gradient(circle,#fff 0,#cfe6ff 20%,rgba(110,170,255,.5) 48%,rgba(24,22,70,.9) 74%);color:#0b1030;border-color:rgba(190,220,255,.9)}
+.ls.done{background:radial-gradient(circle,#fff 0,#ffe7a8 22%,rgba(255,170,60,.6) 50%,rgba(50,26,60,.9) 75%);color:#2a1300;border-color:rgba(255,215,140,.95);box-shadow:0 0 14px rgba(255,190,90,.55)}
+.ls.next{border-color:var(--cy);box-shadow:0 0 0 3px rgba(125,249,255,.22),0 0 18px rgba(125,249,255,.45);animation:breathe 1.6s ease-in-out infinite}
+.ls:disabled{opacity:.4;cursor:default;background:rgba(20,18,56,.75)}
+.ls svg{width:15px;height:15px;opacity:.75}
+@keyframes breathe{50%{box-shadow:0 0 0 6px rgba(125,249,255,.1),0 0 26px rgba(125,249,255,.6)}}
 .trail{width:100%;display:flex;align-items:center;gap:14px;padding:12px;border-radius:18px;background:rgba(24,22,64,.85);border:1.5px solid var(--line);margin-bottom:10px;text-align:left}
 .trail.sel{border-color:var(--cy);box-shadow:0 0 16px rgba(125,249,255,.25)}
 .trail .sw{width:84px;height:16px;border-radius:9px;flex:none}
@@ -77,6 +99,12 @@ svg{display:block}
 #hud-mid{flex:1;text-align:center;line-height:1.15;text-shadow:0 2px 6px #000}
 #hud-title{font-size:18px;font-weight:700}
 #hud-sub{font-size:14px;color:var(--dim)}
+#b-sight{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 68px);color:#ffe27a}
+#b-sight .badge{position:absolute;right:-7px;top:-7px;min-width:21px;height:21px;padding:0 5px;border-radius:11px;background:var(--or);color:#2a1300;font-size:13px;font-weight:700;display:grid;place-items:center}
+#b-sight.ready{border-color:rgba(255,216,77,.85);animation:sightGlow 1.8s ease-in-out infinite}
+#b-sight.empty{opacity:.55}
+#b-sight.empty .badge{background:#5a5780;color:#fff}
+@keyframes sightGlow{50%{box-shadow:0 0 18px rgba(255,216,77,.55)}}
 #hint{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 22px);transform:translateX(-50%);max-width:88vw;padding:10px 16px;border-radius:14px;background:rgba(12,10,36,.72);border:1px solid var(--line);font-size:16px;text-align:center;pointer-events:none;transition:opacity .4s}
 #banner{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;text-shadow:0 3px 12px #000}
 #banner b{display:block;font-size:34px;font-weight:700;color:#fff;white-space:nowrap}
@@ -98,7 +126,7 @@ svg{display:block}
 .acts .icon{width:56px;height:56px}
 #w-best{font-size:14px;color:var(--dim);min-height:20px}
 
-#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 70px);transform:translateX(-50%);padding:10px 18px;border-radius:14px;background:rgba(255,181,71,.95);color:#2a1300;font-weight:700;pointer-events:none;animation:pop .3s cubic-bezier(.2,1.6,.4,1);white-space:nowrap}
+#toast{position:fixed;left:0;right:0;margin:0 auto;top:calc(env(safe-area-inset-top) + 70px);padding:10px 18px;border-radius:14px;background:rgba(255,181,71,.95);color:#2a1300;font-weight:700;pointer-events:none;animation:pop .3s cubic-bezier(.2,1.6,.4,1);max-width:92vw;width:max-content;text-align:center}
 #loading{position:fixed;inset:0;display:grid;place-items:center;font-size:20px;color:var(--dim);pointer-events:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -109,6 +137,7 @@ svg{display:block}
 <div id="hud" hidden>
   <button id="b-menu" class="icon" aria-label="Back to menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <div id="hud-mid"><div id="hud-title"></div><div id="hud-sub"></div></div>
+  <button id="b-sight" class="icon" aria-label="Star Sight" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><path d="M12 8.6l1 2.2 2.4.3-1.8 1.6.5 2.4L12 13.9l-2.1 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="currentColor" stroke-width="1"/></svg><span class="badge" id="sight-n">3</span></button>
   <button id="b-retry" class="icon" aria-label="Retry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
 </div>
 <div id="hint" hidden></div>
