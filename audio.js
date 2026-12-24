@@ -1,0 +1,121 @@
+/* Orbit Golf sound: every effect is synthesized with WebAudio, no audio files.
+   The context is created on the first tap (browsers only allow audio after a gesture). */
+(function () {
+  'use strict';
+  const S = { ctx: null, out: null, noise: null, muted: false };
+
+  function init() {
+    try {
+      if (S.ctx) { if (S.ctx.state === 'suspended') S.ctx.resume().catch(() => {}); return; }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -14; comp.ratio.value = 4;
+      const out = ctx.createGain();
+      out.gain.value = S.muted ? 0 : 0.55;
+      out.connect(comp); comp.connect(ctx.destination);
+      const len = ctx.sampleRate;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      S.ctx = ctx; S.out = out; S.noise = buf;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    } catch (e) { S.ctx = null; }
+  }
+
+  function ok() { return S.ctx && !S.muted && S.ctx.state === 'running'; }
+
+  function env(g, t, a, peak, dec) {
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + a);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + a + dec);
+  }
+
+  function tone(type, f0, f1, dur, vol, delay, attack) {
+    if (!ok()) return;
+    const c = S.ctx, t = c.currentTime + (delay || 0);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, t);
+    if (f1 && f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    env(g, t, attack || 0.005, vol, dur);
+    o.connect(g); g.connect(S.out);
+    o.start(t); o.stop(t + dur + 0.05);
+  }
+
+  function noise(filter, f0, f1, dur, vol, delay, q) {
+    if (!ok()) return;
+    const c = S.ctx, t = c.currentTime + (delay || 0);
+    const src = c.createBufferSource(), bf = c.createBiquadFilter(), g = c.createGain();
+    src.buffer = S.noise;
+    bf.type = filter; bf.Q.value = q || 1;
+    bf.frequency.setValueAtTime(f0, t);
+    if (f1 && f1 !== f0) bf.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    env(g, t, 0.01, vol, dur);
+    src.connect(bf); bf.connect(g); g.connect(S.out);
+    src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+  }
+
+  const PENTA = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21];
+  const note = n => 523.25 * Math.pow(2, n / 12);
+
+  const sfx = {
+    tick(p) { tone('triangle', 300 + p * 700, 0, 0.04, 0.05); },
+    launch(p) {
+      noise('bandpass', 400, 2400 + p * 2000, 0.35, 0.22 + p * 0.2, 0, 1.4);
+      tone('sine', 180, 60, 0.18, 0.25);
+      tone('triangle', 440 + p * 300, 880 + p * 500, 0.12, 0.07);
+    },
+    skim() {
+      tone('sine', 1100, 2200, 0.16, 0.12);
+      tone('triangle', 1650, 3300, 0.12, 0.05, 0.04);
+    },
+    pick(n) {
+      const k = PENTA[Math.min(n, PENTA.length - 1)] + 7;
+      tone('triangle', note(k), 0, 0.25, 0.14);
+      tone('sine', note(k + 12), 0, 0.3, 0.06, 0.05);
+    },
+    crash() {
+      noise('lowpass', 1800, 120, 0.55, 0.6);
+      tone('sine', 140, 38, 0.4, 0.5);
+    },
+    burn() {
+      noise('highpass', 3000, 900, 0.6, 0.35);
+      noise('lowpass', 900, 100, 0.5, 0.35);
+      tone('sawtooth', 220, 55, 0.4, 0.08);
+    },
+    lost() {
+      tone('triangle', 392, 370, 0.22, 0.1);
+      tone('triangle', 311, 262, 0.4, 0.1, 0.2);
+    },
+    worm() {
+      tone('sine', 300, 1400, 0.22, 0.16);
+      tone('sine', 1400, 500, 0.25, 0.12, 0.2);
+      noise('bandpass', 2000, 600, 0.4, 0.08, 0, 6);
+    },
+    field() {
+      tone('sine', 260, 620, 0.16, 0.16);
+      tone('square', 520, 1240, 0.08, 0.03);
+    },
+    goal() {
+      tone('sine', 900, 160, 0.55, 0.2);
+      noise('bandpass', 2500, 300, 0.55, 0.12, 0, 3);
+      [0, 4, 7, 12].forEach((n, i) => tone('triangle', note(n), 0, 0.5, 0.12, 0.45 + i * 0.07));
+    },
+    star(i) {
+      tone('triangle', note(12 + i * 4), 0, 0.5, 0.16);
+      tone('sine', note(24 + i * 4), 0, 0.6, 0.06, 0.02);
+    },
+    ui() { tone('triangle', 660, 520, 0.06, 0.07); },
+    unlock() { [0, 7, 12, 16, 19].forEach((n, i) => tone('triangle', note(n), 0, 0.4, 0.1, i * 0.06)); }
+  };
+
+  function play(name, a) { try { if (sfx[name]) sfx[name](a); } catch (e) { /* sound is optional */ } }
+  function setMuted(m) {
+    S.muted = !!m;
+    try { if (S.out) S.out.gain.setTargetAtTime(S.muted ? 0 : 0.55, S.ctx.currentTime, 0.02); } catch (e) {}
+  }
+
+  window.OGAudio = { init, play, setMuted, get muted() { return S.muted; } };
+})();

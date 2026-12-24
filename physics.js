@@ -1,0 +1,288 @@
+/* Orbit Golf: the gravity simulation.
+   Shared by the game, the Daily Course generator and the Node solver (tools/solve.js),
+   so a shot behaves exactly the same in the preview, in play and in the solvability check.
+   Course units: 360 wide, 640 tall, y grows downward. Time advances in fixed ticks of 1/240 s. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.OGPhys = api;
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+  const TAU = Math.PI * 2, DEG = Math.PI / 180;
+
+  const K = {
+    W: 360, H: 640,
+    DT: 1 / 240,
+    COMET_R: 6,
+    VMAX: 520,               // launch speed at a full pull
+    MIN_POWER: 0.1,          // a release below this cancels the shot
+    MAX_STEPS: 240 * 9,      // a comet still flying after 9 s is lost in orbit
+    BOUNDS: [-10, -70, 370, 700],
+    SKIM: 12,                // near-miss band beyond a body's crash radius
+    PICK_R: 15,              // pickup reach, comet radius included
+    WORM_R: 16,
+    SOFT2: 64
+  };
+  const DENSITY = { planet: 4860, sun: 6480, moon: 4680 };
+
+  function mkBody(d) {
+    const k = d.k;
+    const r = d.r || (k === 'rock' ? 10 : k === 'moon' ? 11 : 28);
+    let m = d.m;
+    if (m == null) m = DENSITY[k] ? DENSITY[k] * r * r : 0;
+    const b = {
+      k, r, m, x: d.x || 0, y: d.y || 0, cx: d.x || 0, cy: d.y || 0,
+      cr: k === 'sun' ? r + (d.burn != null ? d.burn : 16) : r,
+      c: d.c || null, seed: d.seed || 0, orb: null, mv: null,
+      sk: k === 'planet' || k === 'sun' || k === 'moon'
+    };
+    if (d.orb) b.orb = { at: d.orb.at, c: d.orb.c, r: d.orb.r, w: d.orb.w || 0, p: (d.orb.p || 0) * DEG };
+    if (d.mv) b.mv = { dx: d.mv[0], dy: d.mv[1], w: d.mv[2], p: (d.mv[3] || 0) * DEG };
+    return b;
+  }
+
+  /* Turn a level definition into a world the simulation can step. */
+  function build(def) {
+    const w = {
+      def, tee: def.tee.slice(), bodies: [], solid: [], pull: [], moving: [],
+      fields: [], worms: [], arcs: [], picks: [], goal: null
+    };
+    (def.bodies || []).forEach(d => w.bodies.push(mkBody(d)));
+    (def.belts || []).forEach((bt, bi) => {
+      const n = bt.n, gap = bt.gap || 0;
+      for (let i = gap; i < n; i++) {
+        w.bodies.push(mkBody({
+          k: 'rock', r: bt.rr || 9, seed: bi * 31 + i,
+          orb: { at: bt.at, c: bt.at == null ? [bt.x, bt.y] : null, r: bt.r, w: bt.w || 0, p: (bt.p || 0) + i * 360 / n }
+        }));
+      }
+    });
+    (def.rocks || []).forEach((rk, i) => {
+      w.bodies.push(mkBody({ k: 'rock', x: rk[0], y: rk[1], r: rk[2] || 11, seed: 100 + i, mv: rk[3] || null }));
+    });
+    const g = def.goal;
+    w.goal = mkBody({ k: 'goal', x: g.x, y: g.y, r: g.r || 17, m: g.m != null ? g.m : 1.2e6, orb: g.orb, mv: g.mv });
+    w.goal.cr = 0;
+    w.bodies.forEach(b => {
+      if (b.cr > 0) w.solid.push(b);
+      if (b.m) w.pull.push(b);
+      if (b.orb || b.mv) w.moving.push(b);
+    });
+    if (w.goal.m) w.pull.push(w.goal);
+    if (w.goal.orb || w.goal.mv) w.moving.push(w.goal);
+    (def.fields || []).forEach(f => w.fields.push({ x: f.x, y: f.y, r: f.r, s: f.s || 2400 }));
+    (def.worms || []).forEach(p => {
+      const a = { x: p[0], y: p[1], to: null, pair: w.worms.length >> 1 };
+      const b = { x: p[2], y: p[3], to: a, pair: a.pair };
+      a.to = b;
+      w.worms.push(a, b);
+    });
+    (def.arcs || []).forEach(a => {
+      const gc = (a.gap ? a.gap[0] : 0) * DEG, gw = (a.gap ? a.gap[1] : 0) * DEG;
+      w.arcs.push({
+        at: a.at, x: a.x || 0, y: a.y || 0, cx: a.x || 0, cy: a.y || 0, r: a.r, th: a.th || 8,
+        a0: gc + gw / 2, span: TAU - gw, spin: a.spin || 0, p: (a.p || 0) * DEG
+      });
+    });
+    (def.picks || []).forEach(p => w.picks.push({ x: p[0], y: p[1] }));
+    w.isMoving = w.moving.length > 0 || w.arcs.some(a => a.spin);
+    setTime(w, 0);
+    return w;
+  }
+
+  function setTime(w, t) {
+    const mv = w.moving;
+    for (let i = 0; i < mv.length; i++) {
+      const b = mv[i];
+      let bx = b.x, by = b.y;
+      if (b.orb) {
+        let ox, oy;
+        if (b.orb.at != null) { const p = w.bodies[b.orb.at]; ox = p.cx; oy = p.cy; }
+        else { ox = b.orb.c ? b.orb.c[0] : b.x; oy = b.orb.c ? b.orb.c[1] : b.y; }
+        const a = b.orb.p + b.orb.w * t;
+        bx = ox + b.orb.r * Math.cos(a);
+        by = oy + b.orb.r * Math.sin(a);
+      }
+      if (b.mv) {
+        const s = Math.sin(b.mv.w * t + b.mv.p);
+        bx += b.mv.dx * s;
+        by += b.mv.dy * s;
+      }
+      b.cx = bx; b.cy = by;
+    }
+    for (let i = 0; i < w.arcs.length; i++) {
+      const a = w.arcs[i];
+      if (a.at === 'goal') { a.cx = w.goal.cx; a.cy = w.goal.cy; }
+      else if (a.at != null) { a.cx = w.bodies[a.at].cx; a.cy = w.bodies[a.at].cy; }
+      a.rot = a.p + a.spin * t;
+    }
+  }
+
+  const A = [0, 0];
+  function accel(w, x, y) {
+    let ax = 0, ay = 0;
+    const B = w.pull;
+    for (let i = 0; i < B.length; i++) {
+      const b = B[i], dx = b.cx - x, dy = b.cy - y;
+      const r2 = dx * dx + dy * dy + K.SOFT2;
+      const k = b.m / (r2 * Math.sqrt(r2));
+      ax += dx * k; ay += dy * k;
+    }
+    const F = w.fields;
+    for (let i = 0; i < F.length; i++) {
+      const f = F[i], dx = x - f.x, dy = y - f.y, d2 = dx * dx + dy * dy;
+      if (d2 < f.r * f.r && d2 > 1e-6) {
+        const d = Math.sqrt(d2), k = f.s * (1 - d / f.r) / d;
+        ax += dx * k; ay += dy * k;
+      }
+    }
+    A[0] = ax; A[1] = ay;
+  }
+
+  /* One comet in flight. Velocity Verlet, one fixed tick per step. */
+  function Flight(w, tick0, vx, vy) {
+    this.w = w;
+    this.tick = tick0; this.n = 0;
+    this.x = w.tee[0]; this.y = w.tee[1];
+    this.vx = vx; this.vy = vy;
+    this.end = null; this.hit = null;
+    this.got = 0; this.npick = 0;
+    this.skim = 0; this.band = 0; this.skimmed = 0;
+    this.inWorm = null; this.inField = 0;
+    setTime(w, tick0 * K.DT);
+    accel(w, this.x, this.y);
+    this.ax = A[0]; this.ay = A[1];
+  }
+
+  Flight.prototype.step = function (ev) {
+    if (this.end) return;
+    const w = this.w, dt = K.DT, cr = K.COMET_R;
+    this.x += this.vx * dt + 0.5 * this.ax * dt * dt;
+    this.y += this.vy * dt + 0.5 * this.ay * dt * dt;
+    this.vx += 0.5 * this.ax * dt;
+    this.vy += 0.5 * this.ay * dt;
+    this.tick++; this.n++;
+    setTime(w, this.tick * dt);
+    accel(w, this.x, this.y);
+    this.vx += 0.5 * A[0] * dt; this.vy += 0.5 * A[1] * dt;
+    this.ax = A[0]; this.ay = A[1];
+    let x = this.x, y = this.y;
+
+    // the hole
+    const g = w.goal;
+    let dx = x - g.cx, dy = y - g.cy;
+    if (dx * dx + dy * dy < g.r * g.r) { this.end = 'goal'; this.hit = g; return; }
+
+    // planets, suns, moons, rocks
+    const S = w.solid;
+    for (let i = 0; i < S.length; i++) {
+      const b = S[i];
+      dx = x - b.cx; dy = y - b.cy;
+      const d2 = dx * dx + dy * dy, rr = b.cr + cr;
+      if (d2 < rr * rr) { this.end = b.k === 'sun' ? 'burn' : 'crash'; this.hit = b; return; }
+      if (b.sk && i < 30) {
+        const bit = 1 << i, rs = rr + K.SKIM;
+        if (d2 < rs * rs) this.band |= bit;
+        else if (this.band & bit) {
+          this.band &= ~bit;
+          if (!(this.skimmed & bit)) { this.skimmed |= bit; this.skim++; if (ev) ev.push({ e: 'skim', b, x, y }); }
+        }
+      }
+    }
+
+    // shield arcs
+    const R = w.arcs;
+    for (let i = 0; i < R.length; i++) {
+      const a = R[i];
+      dx = x - a.cx; dy = y - a.cy;
+      const d = Math.sqrt(dx * dx + dy * dy), half = a.th / 2 + cr;
+      if (Math.abs(d - a.r) < half + 2) {
+        let ang = Math.atan2(dy, dx) - a.rot - a.a0;
+        ang = ((ang % TAU) + TAU) % TAU;
+        let hitArc = ang <= a.span && Math.abs(d - a.r) < half;
+        if (!hitArc) {
+          for (let e = 0; e < 2; e++) {
+            const ea = a.rot + a.a0 + (e ? a.span : 0);
+            const ex = a.cx + a.r * Math.cos(ea) - x, ey = a.cy + a.r * Math.sin(ea) - y;
+            if (ex * ex + ey * ey < half * half) hitArc = true;
+          }
+        }
+        if (hitArc) { this.end = 'crash'; this.hit = a; return; }
+      }
+    }
+
+    // wormholes: enter one mouth, leave the other at the same offset and velocity
+    const Wm = w.worms;
+    if (this.inWorm) {
+      const p = this.inWorm;
+      dx = x - p.x; dy = y - p.y;
+      if (dx * dx + dy * dy > (K.WORM_R + 4) * (K.WORM_R + 4)) this.inWorm = null;
+    } else {
+      for (let i = 0; i < Wm.length; i++) {
+        const p = Wm[i];
+        dx = x - p.x; dy = y - p.y;
+        if (dx * dx + dy * dy < K.WORM_R * K.WORM_R) {
+          this.x = x = p.to.x + dx; this.y = y = p.to.y + dy;
+          this.inWorm = p.to;
+          accel(w, x, y); this.ax = A[0]; this.ay = A[1];
+          if (ev) ev.push({ e: 'worm', from: p, to: p.to });
+          break;
+        }
+      }
+    }
+
+    // repulsor fields (for feedback only; the push is in accel)
+    const F = w.fields;
+    for (let i = 0; i < F.length; i++) {
+      const f = F[i], bit = 1 << i;
+      dx = x - f.x; dy = y - f.y;
+      const inside = dx * dx + dy * dy < f.r * f.r;
+      if (inside && !(this.inField & bit)) { this.inField |= bit; if (ev) ev.push({ e: 'field', f }); }
+      else if (!inside) this.inField &= ~bit;
+    }
+
+    // stardust
+    const P = w.picks;
+    for (let i = 0; i < P.length; i++) {
+      const bit = 1 << i;
+      if (this.got & bit) continue;
+      dx = x - P[i].x; dy = y - P[i].y;
+      if (dx * dx + dy * dy < K.PICK_R * K.PICK_R) {
+        this.got |= bit; this.npick++;
+        if (ev) ev.push({ e: 'pick', i, p: P[i] });
+      }
+    }
+
+    const Bd = K.BOUNDS;
+    if (x < Bd[0] || y < Bd[1] || x > Bd[2] || y > Bd[3]) { this.end = 'lost'; return; }
+    if (this.n >= K.MAX_STEPS) this.end = 'orbit';
+  };
+
+  function launchVel(angle, power) {
+    const v = K.VMAX * power;
+    return [Math.cos(angle) * v, Math.sin(angle) * v];
+  }
+
+  /* Run a whole shot. Used by the solver and the Daily generator. */
+  function simulate(w, tick0, angle, power, maxSteps) {
+    const v = launchVel(angle, power);
+    const f = new Flight(w, tick0, v[0], v[1]);
+    const lim = maxSteps || K.MAX_STEPS;
+    while (!f.end && f.n < lim) f.step(null);
+    return f;
+  }
+
+  /* The short dotted preview: the first few tenths of a second of the real flight. */
+  function preview(w, tick0, vx, vy, steps, every, out) {
+    const f = new Flight(w, tick0, vx, vy);
+    out.length = 0;
+    for (let i = 1; i <= steps && !f.end; i++) {
+      f.step(null);
+      if (i % every === 0 || f.end) out.push(f.x, f.y);
+    }
+    setTime(w, tick0 * K.DT);
+    return f.end;
+  }
+
+  return { K, DEG, TAU, build, setTime, Flight, simulate, preview, launchVel };
+});
