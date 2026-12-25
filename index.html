@@ -143,6 +143,43 @@ body.aiming #hint{transition:opacity .15s}
 .btn.voy{min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;border-color:rgba(179,136,255,.7);background:linear-gradient(90deg,rgba(120,80,255,.22),rgba(60,200,255,.18));box-shadow:0 0 18px rgba(140,110,255,.2)}
 .btn.voy .vy-t{font-size:20px;font-weight:700;line-height:1.1}
 .btn.voy small{font-size:13px;color:var(--dim);font-weight:500}
+.btn.voy.tour{border-color:rgba(120,240,150,.6);background:linear-gradient(90deg,rgba(60,200,110,.2),rgba(255,200,80,.16));box-shadow:0 0 18px rgba(90,230,140,.18)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row2 .btn.voy small{font-size:12px}
+.btn.voy.lab{border-color:rgba(255,140,200,.6);background:linear-gradient(90deg,rgba(255,110,180,.18),rgba(120,140,255,.18));box-shadow:0 0 18px rgba(255,130,200,.16)}
+#b-lab{color:#ffd0ea}
+#lab-bar{position:fixed;left:0;right:0;bottom:0;padding:0 8px calc(env(safe-area-inset-bottom) + 8px);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none}
+#lab-bar>*{pointer-events:auto}
+.lab-top{display:flex;gap:8px;align-items:center;justify-content:flex-end;width:100%;max-width:420px}
+#lab-count{margin-right:auto;color:var(--dim);font-size:13px;text-shadow:0 1px 4px #000}
+.lp{height:32px;padding:0 12px;border-radius:10px;background:rgba(20,18,56,.8);border:1.5px solid var(--line);color:var(--ink);font-size:14px;font-weight:600}
+.lp.gold{border-color:rgba(255,181,71,.7)}
+#lab-box{max-width:420px;margin:0}
+.lab-tools{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;width:100%;max-width:420px;padding:5px;border-radius:16px;background:rgba(12,10,36,.82);border:1.5px solid var(--line)}
+.lt{display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 0 3px;border-radius:11px;border:1.5px solid transparent;color:var(--ink)}
+.lt small{font-size:11px;color:var(--dim)}
+.lt.on{border-color:rgba(125,249,255,.75);background:rgba(125,249,255,.12)}
+.lt.on small{color:var(--ink)}
+.ic{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;font-style:normal;font-size:16px;font-weight:700}
+.ic.pl{background:radial-gradient(circle at 35% 30%,#9ff3e0,#1f9a8f 60%,#0c4a4a)}
+.ic.su{background:radial-gradient(circle,#fff6c0,#ffb13b 55%,#ff6a1a);box-shadow:0 0 8px #ffa23a}
+.ic.mo{width:16px;height:16px;margin:4px;background:radial-gradient(circle at 35% 30%,#f2f0ff,#8f8cad)}
+.ic.je{background:radial-gradient(circle at 40% 35%,rgba(255,200,240,.95),rgba(220,90,200,.75));border-radius:46% 54% 50% 50%}
+.ic.hk{background:none;border:3px solid #ffd36a;width:20px;height:20px;margin:2px}
+.ic.du{color:#fff4b8;text-shadow:0 0 6px #ffe27a}
+.ic.er{color:#ff8a8a}
+.btn.cup{display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;padding:10px 14px}
+.btn.cup b{display:block;font-size:18px}
+.btn.cup small{display:block;font-size:13px;color:var(--dim);font-weight:500}
+.btn.cup .cb{white-space:nowrap;font-size:17px;font-weight:700}
+#t-cups{display:flex;flex-direction:column;gap:10px;width:100%}
+.sc{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
+.sc th{color:var(--dim);font-weight:500;text-align:left;padding:3px 6px 3px 0}
+.sc td{text-align:center;padding:3px 0}
+.sc td span{display:inline-grid;place-items:center;min-width:22px;height:22px;border:1.5px solid transparent;border-radius:6px}
+.sc td.u span{border-color:#8ff7a0;border-radius:50%}
+.sc td.a span{background:#ffd84d;color:#2a1300;border-radius:50%;font-weight:700}
+.sc td.o span{border-color:#ff9a6a}
 #hud-sub .lives{color:#ff7aa8;letter-spacing:1px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
@@ -155,9 +192,23 @@ body.aiming #hint{transition:opacity .15s}
   <div id="hud-mid"><div id="hud-title"></div><div id="hud-sub"></div></div>
   <button id="b-sight" class="icon" aria-label="Star Sight" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><path d="M12 8.6l1 2.2 2.4.3-1.8 1.6.5 2.4L12 13.9l-2.1 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="currentColor" stroke-width="1"/></svg><span class="badge" id="sight-n">3</span></button>
   <button id="b-ghost" class="icon" aria-label="Ghost demo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10a7 7 0 0 1 14 0v10l-2.3-1.6L14.4 20 12 18.4 9.6 20l-2.3-1.6z"/><circle cx="9.5" cy="10.5" r="1.1" fill="currentColor"/><circle cx="14.5" cy="10.5" r="1.1" fill="currentColor"/></svg><span class="badge" id="ghost-n">0</span></button>
+  <button id="b-lab" class="icon" aria-label="Fling" hidden></button>
   <button id="b-retry" class="icon" aria-label="Retry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
 </div>
 <div id="hint" hidden></div>
+<div id="lab-bar" hidden>
+  <div class="lab-top"><span id="lab-count"></span><button id="lab-clear" class="lp">Clear</button><button id="lab-share" class="lp gold">Copy link</button></div>
+  <textarea id="lab-box" class="copybox" rows="2" readonly hidden></textarea>
+  <div class="lab-tools">
+    <button class="lt" data-t="planet" aria-label="Planet"><i class="ic pl"></i><small>Planet</small></button>
+    <button class="lt" data-t="sun" aria-label="Sun"><i class="ic su"></i><small>Sun</small></button>
+    <button class="lt" data-t="moon" aria-label="Moon"><i class="ic mo"></i><small>Moon</small></button>
+    <button class="lt" data-t="jelly" aria-label="Jelly"><i class="ic je"></i><small>Jelly</small></button>
+    <button class="lt" data-t="hook" aria-label="Hook post"><i class="ic hk"></i><small>Hook</small></button>
+    <button class="lt" data-t="dust" aria-label="Stardust"><i class="ic du">&#10022;</i><small>Dust</small></button>
+    <button class="lt" data-t="erase" aria-label="Erase"><i class="ic er">&#10005;</i><small>Erase</small></button>
+  </div>
+</div>
 <div id="banner" hidden><b id="banner-t"></b><span id="banner-s">Tap to retry</span></div>
 
 <section id="s-title" class="screen">
@@ -169,6 +220,10 @@ body.aiming #hint{transition:opacity .15s}
     <div class="menu">
       <button id="b-play" class="big">Play<small id="b-play-sub">Course 1</small></button>
       <button id="b-voyage" class="btn voy"><span class="vy-t">Voyage</span><small id="b-voyage-sub">Endless courses, 3 lives</small></button>
+      <div class="row2">
+        <button id="b-tour" class="btn voy tour"><span class="vy-t">Tour</span><small id="b-tour-sub">Nine holes against par</small></button>
+        <button id="b-lab-open" class="btn voy lab"><span class="vy-t">Space Lab</span><small>Build, then fling</small></button>
+      </div>
       <div class="row">
         <button id="b-levels" class="btn">Courses</button>
         <button id="b-daily" class="btn gold">Daily</button>
@@ -226,6 +281,32 @@ body.aiming #hint{transition:opacity .15s}
       <button id="v-copy" class="btn gold" hidden>Copy result</button>
       <textarea id="v-box" class="copybox" rows="3" readonly hidden></textarea>
       <p id="v-copymsg" style="margin:0;color:var(--dim);text-align:center" hidden></p>
+    </div>
+  </div>
+</section>
+<section id="s-tour" class="screen" hidden>
+  <div class="wrap">
+    <div class="top">
+      <button class="icon b-back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>Tour</h2>
+      <span class="pill">&#129351; <span id="t-gold">0</span></span>
+    </div>
+    <div class="card" id="t-over" hidden>
+      <p>Round complete</p>
+      <h3 id="t-res"></h3>
+      <p id="t-detail"></p>
+      <div id="t-card"></div>
+    </div>
+    <div class="card">
+      <h3>Golf in space</h3>
+      <p>Nine holes, and every shot counts. Hole out in fewer shots than par to go under. Beat par for gold, finish within 4 over for silver. No Star Sight or Ghost on tour.</p>
+    </div>
+    <div class="menu" style="margin-top:0">
+      <button id="t-resume" class="big" hidden>Continue</button>
+      <div id="t-cups"></div>
+      <button id="t-copy" class="btn gold" hidden>Copy scorecard</button>
+      <textarea id="t-box" class="copybox" rows="4" readonly hidden></textarea>
+      <p id="t-copymsg" style="margin:0;color:var(--dim);text-align:center" hidden></p>
     </div>
   </div>
 </section>

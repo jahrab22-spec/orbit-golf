@@ -42,6 +42,9 @@
   if (!save.voyage || typeof save.voyage !== 'object') save.voyage = { best: 0, bestStars: 0, runs: 0 };
   // players who already have 30+ stars start with two Ghost demos; new players get their first at course 10
   if (typeof save.ghost !== 'number' || !(save.ghost >= 0)) save.ghost = Object.keys(save.stars).reduce((a, k) => a + (save.stars[k] | 0), 0) >= 30 ? 2 : 0;
+  if (!save.tour || typeof save.tour !== 'object') save.tour = { best: {}, rounds: 0, ghostCups: [] };
+  if (!save.tour.best || typeof save.tour.best !== 'object') save.tour.best = {};
+  if (!Array.isArray(save.tour.ghostCups)) save.tour.ghostCups = [];
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ } }
   function totalStars() { let n = 0; for (const k in save.stars) n += save.stars[k] | 0; return n; }
   function galaxyLevels(wi) { return LEVELS.filter(l => l.world === wi); }
@@ -155,7 +158,7 @@
   ];
   const bgs = new Map();
   function themeNow() {
-    if (G.screen === 'play') return G.mode === 'daily' ? 0 : G.mode === 'voyage' ? (G.idx + 5) % THEMES.length : LEVELS[G.idx].world;
+    if (G.screen === 'play') return G.mode === 'daily' ? 0 : G.mode === 'voyage' ? (G.idx + 5) % THEMES.length : G.mode === 'tour' ? G.def.world : G.mode === 'lab' ? 14 : LEVELS[G.idx].world;
     if (G.screen === 'voyage') return 8;
     return LEVELS[frontier() - 1].world;
   }
@@ -416,6 +419,279 @@
   }
   function playDaily() { ensureDaily(); loadCourse(dailyDef, 'daily', 0); }
 
+  // ---------------------------------------------------------------- tour: nine holes against par
+  const TOURS = SOL.tours || [];
+  const TR = { run: null, last: null };
+  const MEDAL = ['', '\uD83E\uDD49', '\uD83E\uDD48', '\uD83E\uDD47'];   // bronze, silver, gold
+  const parOf = id => (SOL[id] && SOL[id][6]) || 3;
+  const fmtPar = d => d === 0 ? 'E' : (d > 0 ? '+' : '\u2212') + Math.abs(d);
+  const tourMax = h => TR.run.pars[h] + 3;   // shots allowed on a hole; run out and you score par + 4
+  function tourLabel(n, par) {
+    if (n === 1) return 'Hole in one!';
+    const d = n - par;
+    return d <= -3 ? 'Albatross!' : d === -2 ? 'Eagle!' : d === -1 ? 'Birdie!' : d === 0 ? 'Par' : d === 1 ? 'Bogey' : d === 2 ? 'Double bogey' : fmtPar(d);
+  }
+  function tourTotal(run) { let d = 0; run.cards.forEach((v, i) => { d += v - run.pars[i]; }); return d; }
+  function tourStart(ci) {
+    let ids, name;
+    if (ci === 'wild') {   // three easy, three middling and three hard holes, new every round
+      const pool = LEVELS.map(l => l.id).filter(id => SOL[id] && SOL[id][7] >= 0.0002).sort((a, b) => SOL[b][7] - SOL[a][7]);
+      const third = Math.floor(pool.length / 3);
+      ids = [];
+      for (let b = 0; b < 3; b++) {
+        const band = pool.slice(b * third, b === 2 ? pool.length : (b + 1) * third), got = [];
+        while (got.length < 3) { const id = band[Math.floor(Math.random() * band.length)]; if (got.indexOf(id) < 0) got.push(id); }
+        ids.push(...got.sort((x, y) => SOL[y][7] - SOL[x][7]));
+      }
+      name = 'Wild Tour';
+    } else { ids = TOURS[ci].ids.slice(); name = TOURS[ci].name; }
+    TR.run = { ci, name, ids, pars: ids.map(parOf), cards: [], h: 0, att: 0, over: false };
+    TR.last = null;
+    tourHole(0);
+  }
+  function tourHole(h, resume) {
+    const run = TR.run;
+    if (!resume) { run.h = h; run.over = false; run.att = 0; }
+    loadCourse(LEVELS[run.ids[run.h] - 1], 'tour', run.h);
+    if (resume) { G.attempts = run.att | 0; updateHUD(); }   // leaving and coming back does not reset your shots
+    toast((run.h === 0 && !resume ? run.name + ' \u00b7 ' : '') + 'Hole ' + (run.h + 1) + ' \u00b7 par ' + run.pars[run.h]);
+  }
+  function tourOut() { const run = TR.run; run.cards[run.h] = run.pars[run.h] + 4; run.over = true; }
+  function tourNext() {
+    const run = TR.run;
+    if (!run) { showScreen('tour'); return; }
+    if (run.h + 1 < run.ids.length) tourHole(run.h + 1); else tourEnd();
+  }
+  function tourEnd() {
+    const run = TR.run;
+    run.strokes = run.cards.reduce((a, b) => a + b, 0); run.par = run.pars.reduce((a, b) => a + b, 0);
+    const d = run.total = run.strokes - run.par;
+    run.medal = d < 0 ? 3 : d <= 4 ? 2 : 1;
+    const key = run.ci === 'wild' ? 'wild' : 'c' + run.ci, b = save.tour.best[key];
+    run.best = !b || d < b.d;
+    if (run.best) save.tour.best[key] = { d, s: run.strokes, m: Math.max(run.medal, b ? b.m : 0) };
+    else if (run.medal > b.m) b.m = run.medal;
+    save.tour.rounds = (save.tour.rounds | 0) + 1;
+    if (d < 0 && run.ci !== 'wild' && save.tour.ghostCups.indexOf(run.ci) < 0) {
+      save.tour.ghostCups.push(run.ci);
+      if (save.ghost < GHOST_MAX) { save.ghost++; run.ghost = true; }
+    }
+    persist();
+    TR.last = run; TR.run = null;
+    toastQ.length = 0; showToast();   // drop leftover hole notices
+    AU.play(run.medal === 3 ? 'constellation' : 'unlock'); buzz([20, 40, 20, 40, 60]);
+    showScreen('tour');
+    if (run.ghost) setTimeout(() => toast('Under par! +1 Ghost demo'), 500);
+    else if (run.best && b) setTimeout(() => toast('New best round!'), 500);
+  }
+  function scorecard(run) {
+    let h = '<tr><th>Hole</th>', p = '<tr><th>Par</th>', y = '<tr><th>You</th>';
+    run.ids.forEach((id, i) => {
+      const v = run.cards[i], par = run.pars[i], c = v == null ? '' : v === 1 ? 'a' : v < par ? 'u' : v > par ? 'o' : '';
+      h += '<td>' + (i + 1) + '</td>'; p += '<td>' + par + '</td>'; y += '<td class="' + c + '"><span>' + (v == null ? '\u2013' : v) + '</span></td>';
+    });
+    return '<table class="sc">' + h + '<td>Tot</td></tr>' + p + '<td>' + run.par + '</td></tr>' + y + '<td><b>' + run.strokes + '</b></td></tr></table>';
+  }
+  function tourText(run) {
+    const dot = (v, p) => v === 1 ? '\u2B50' : v < p ? '\uD83D\uDFE2' : v === p ? '\u26AA' : v === p + 1 ? '\uD83D\uDFE0' : '\uD83D\uDD34';
+    return 'Orbit Golf Tour \u26F3 ' + run.name + '\n' + run.cards.map((v, i) => dot(v, run.pars[i])).join('') + '\n' +
+      fmtPar(run.total) + ' (' + run.strokes + ' shots, par ' + run.par + ') ' + MEDAL[run.medal];
+  }
+  function buildTour() {
+    const last = TR.last, run = TR.run;
+    $('t-over').hidden = !last;
+    if (last) {
+      $('t-res').textContent = last.name + ' \u00b7 ' + fmtPar(last.total) + ' ' + MEDAL[last.medal];
+      $('t-detail').textContent = last.strokes + ' shots, par ' + last.par + (last.best ? ' \u00b7 best round yet!' : '');
+      $('t-card').innerHTML = scorecard(last);
+    }
+    $('t-resume').hidden = !run;
+    if (run) $('t-resume').textContent = 'Continue ' + run.name + ': hole ' + (run.h + 1);
+    const cup = (key, label, sub) => {
+      const b = save.tour.best[key];
+      return '<button class="btn cup" data-c="' + key + '"><span><b>' + label + '</b><small>' + sub + '</small></span><span class="cb">' + (b ? fmtPar(b.d) + ' ' + MEDAL[b.m] : '') + '</span></button>';
+    };
+    $('t-cups').innerHTML = TOURS.map((t, i) => cup('c' + i, t.name, t.sub + ' \u00b7 par ' + t.par)).join('') + cup('wild', 'Wild Tour', 'Nine random holes, new every round');
+    $('t-gold').textContent = TOURS.filter((t, i) => save.tour.best['c' + i] && save.tour.best['c' + i].m === 3).length + ' / ' + TOURS.length;
+    $('t-copy').hidden = !last; $('t-box').hidden = true; $('t-copymsg').hidden = true;
+  }
+  function copyTour() {
+    const last = TR.last;
+    if (!last) return;
+    const text = tourText(last);
+    const fallback = () => {
+      const b = $('t-box');
+      b.value = text; b.hidden = false;
+      $('t-copymsg').textContent = 'Copying is blocked here. Select the text above and copy it.'; $('t-copymsg').hidden = false;
+      try { b.focus(); b.select(); } catch (e) { /* ignore */ }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast('Scorecard copied'), fallback);
+      else fallback();
+    } catch (e) { fallback(); }
+  }
+
+  // ---------------------------------------------------------------- space lab: build your own space, then fling
+  const LAB_SIZES = { planet: [16, 24, 34], sun: [14, 20, 26], moon: [7, 10, 13], jelly: [16, 22, 30] };
+  const LAB_TURNS = [180, 90, 270];
+  const LAB_MAX = 16;   // things you can place
+  const LAB = { build: true, tool: 'planet', drag: null, nc: 0 };
+  function labDefault() {
+    return { tee: [180, 570], goal: { x: 180, y: 130, r: 22 }, bodies: [{ k: 'planet', x: 214, y: 330, r: 24, c: 'teal' }], picks: [[150, 450]], hooks: [] };
+  }
+  function labClean(d) {   // anything loaded from a save or a link is checked before use
+    const n = (v, lo, hi, dflt) => { v = +v; return v === v ? clamp(Math.round(v), lo, hi) : dflt; };
+    const out = { tee: [n(d.tee && d.tee[0], 14, 346, 180), n(d.tee && d.tee[1], 70, 626, 570)], goal: { x: 180, y: 130, r: 22 }, bodies: [], picks: [], hooks: [] };
+    if (d.goal) { out.goal.x = n(d.goal.x, 14, 346, 180); out.goal.y = n(d.goal.y, 70, 626, 130); }
+    (Array.isArray(d.bodies) ? d.bodies : []).forEach(b => {
+      if (!b || !LAB_SIZES[b.k] || out.bodies.length >= LAB_MAX) return;
+      const sz = LAB_SIZES[b.k];
+      out.bodies.push({ k: b.k, x: n(b.x, 0, 360, 180), y: n(b.y, 60, 640, 320), r: sz.indexOf(+b.r) >= 0 ? +b.r : sz[1], c: PLANET_ORDER.indexOf(b.c) >= 0 ? b.c : PLANET_ORDER[out.bodies.length % PLANET_ORDER.length] });
+    });
+    (Array.isArray(d.picks) ? d.picks : []).slice(0, 8).forEach(p => { if (Array.isArray(p)) out.picks.push([n(p[0], 8, 352, 180), n(p[1], 64, 632, 320)]); });
+    (Array.isArray(d.hooks) ? d.hooks : []).slice(0, 4).forEach(p => { if (Array.isArray(p)) out.hooks.push([n(p[0], 8, 352, 180), n(p[1], 64, 632, 320), LAB_TURNS.indexOf(+p[2]) >= 0 ? +p[2] : 180, 44]); });
+    return out;
+  }
+  // a layout as a short code for a link: t180,570;g180,130;p214,330,1;d150,450;h180,300,0
+  const LAB_KEY = { planet: 'p', sun: 's', moon: 'm', jelly: 'j' };
+  function labCode(d) {
+    const parts = ['t' + d.tee[0] + ',' + d.tee[1], 'g' + d.goal.x + ',' + d.goal.y];
+    d.bodies.forEach(b => parts.push(LAB_KEY[b.k] + b.x + ',' + b.y + ',' + LAB_SIZES[b.k].indexOf(b.r)));
+    d.picks.forEach(p => parts.push('d' + p[0] + ',' + p[1]));
+    d.hooks.forEach(h => parts.push('h' + h[0] + ',' + h[1] + ',' + LAB_TURNS.indexOf(h[2])));
+    return parts.join(';');
+  }
+  function labParse(code) {
+    const d = { tee: [180, 570], goal: { x: 180, y: 130 }, bodies: [], picks: [], hooks: [] };
+    const kinds = { p: 'planet', s: 'sun', m: 'moon', j: 'jelly' };
+    String(code).split(';').forEach(part => {
+      const c = part.charAt(0), v = part.slice(1).split(',').map(Number);
+      if (c === 't') d.tee = [v[0], v[1]];
+      else if (c === 'g') d.goal = { x: v[0], y: v[1] };
+      else if (kinds[c]) d.bodies.push({ k: kinds[c], x: v[0], y: v[1], r: LAB_SIZES[kinds[c]][clamp(v[2] | 0, 0, 2)] });
+      else if (c === 'd') d.picks.push([v[0], v[1]]);
+      else if (c === 'h') d.hooks.push([v[0], v[1], LAB_TURNS[clamp(v[2] | 0, 0, 2)]]);
+    });
+    return labClean(d);
+  }
+  try { save.lab = labClean(save.lab || labDefault()); } catch (e) { save.lab = labDefault(); }
+  function labDef() { const d = save.lab; d.name = 'Space Lab'; return d; }
+  function labOpen() {
+    LAB.build = true; LAB.drag = null;
+    loadCourse(labDef(), 'lab', 0);
+    labUI();
+  }
+  function labRebuild() {
+    save.lab = labClean(save.lab); persist();
+    G.def = labDef();
+    G.world = P.build(G.def); colorize(G.world);
+    resetShot();
+  }
+  function labUI() {
+    const lab = G.screen === 'play' && G.mode === 'lab';
+    $('lab-bar').hidden = !lab || !LAB.build;
+    $('b-lab').hidden = !lab;
+    $('b-retry').hidden = lab && LAB.build;
+    if (!lab) return;
+    $('b-lab').innerHTML = LAB.build ? LAB_PLAY : LAB_EDIT;
+    $('b-lab').setAttribute('aria-label', LAB.build ? 'Fling' : 'Build');
+    document.querySelectorAll('#lab-bar .lt').forEach(b => b.classList.toggle('on', b.dataset.t === LAB.tool));
+    $('lab-count').textContent = labCount() + ' / ' + LAB_MAX;
+  }
+  function labCount() { const d = save.lab; return d.bodies.length + d.picks.length + d.hooks.length; }
+  function labMode(build) {
+    LAB.build = build; LAB.drag = null;
+    resetShot(); labUI();
+    toast(build ? 'Build: tap to place, drag to move' : 'Fling! Your whole path shows as you aim');
+  }
+  function labWorld(e) { return [(e.clientX - OX) / S, (e.clientY - OY) / S]; }
+  function labHit(x, y) {
+    const d = save.lab, near = (px, py, r) => (px - x) * (px - x) + (py - y) * (py - y) < r * r;
+    if (near(d.tee[0], d.tee[1], 24)) return { t: 'tee' };
+    if (near(d.goal.x, d.goal.y, 30)) return { t: 'goal' };
+    for (let i = d.hooks.length - 1; i >= 0; i--) if (near(d.hooks[i][0], d.hooks[i][1], 18)) return { t: 'hook', i };
+    for (let i = d.picks.length - 1; i >= 0; i--) if (near(d.picks[i][0], d.picks[i][1], 18)) return { t: 'dust', i };
+    for (let i = d.bodies.length - 1; i >= 0; i--) if (near(d.bodies[i].x, d.bodies[i].y, Math.max(18, d.bodies[i].r + 6))) return { t: 'body', i };
+    return null;
+  }
+  function labPos(h) {
+    const d = save.lab;
+    return h.t === 'tee' ? d.tee : h.t === 'goal' ? [d.goal.x, d.goal.y] : h.t === 'hook' ? d.hooks[h.i] : h.t === 'dust' ? d.picks[h.i] : [d.bodies[h.i].x, d.bodies[h.i].y];
+  }
+  function labSet(h, x, y) {
+    const d = save.lab;
+    x = clamp(Math.round(x), 14, 346); y = clamp(Math.round(y), 70, 626);
+    if (h.t === 'tee') d.tee = [x, y];
+    else if (h.t === 'goal') { d.goal.x = x; d.goal.y = y; }
+    else if (h.t === 'hook') { d.hooks[h.i][0] = x; d.hooks[h.i][1] = y; }
+    else if (h.t === 'dust') d.picks[h.i] = [x, y];
+    else { d.bodies[h.i].x = x; d.bodies[h.i].y = y; }
+  }
+  function labDown(e) {
+    e.preventDefault();
+    LAB.used = true;
+    const [x, y] = labWorld(e), h = labHit(x, y), d = save.lab;
+    if (h) {
+      const p = labPos(h);
+      LAB.drag = { id: e.pointerId, h, sx: e.clientX, sy: e.clientY, ox: p[0] - x, oy: p[1] - y, moved: false };
+    } else if (LAB.tool !== 'erase') {
+      if (labCount() >= LAB_MAX) { toast('Space is full: erase something first'); return; }
+      if (y < 64 || y > 632) return;
+      const t = LAB.tool;
+      if (LAB_SIZES[t]) d.bodies.push({ k: t, x, y, r: LAB_SIZES[t][1], c: PLANET_ORDER[LAB.nc++ % PLANET_ORDER.length] });
+      else if (t === 'dust') d.picks.push([x, y]);
+      else if (t === 'hook') { if (d.hooks.length >= 4) { toast('Four hook posts at most'); return; } d.hooks.push([x, y, 180, 44]); }
+      labSet(t === 'dust' ? { t: 'dust', i: d.picks.length - 1 } : t === 'hook' ? { t: 'hook', i: d.hooks.length - 1 } : { t: 'body', i: d.bodies.length - 1 }, x, y);
+      AU.play('star', 0); buzz(8);
+      labRebuild(); labUI();
+      return;
+    }
+    try { cv.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
+  }
+  function labMove(e) {
+    const g = LAB.drag;
+    if (!g || e.pointerId !== g.id) return;
+    if (!g.moved && Math.hypot(e.clientX - g.sx, e.clientY - g.sy) < 7) return;
+    g.moved = true;
+    const [x, y] = labWorld(e);
+    labSet(g.h, x + g.ox, y + g.oy);
+    G.def = labDef(); G.world = P.build(G.def); colorize(G.world);
+    G.cometX = G.def.tee[0]; G.cometY = G.def.tee[1];
+  }
+  function labUp(e) {
+    const g = LAB.drag;
+    if (!g || e.pointerId !== g.id) return;
+    LAB.drag = null;
+    const d = save.lab, h = g.h;
+    if (!g.moved) {   // a tap: erase, or try the next size
+      if (LAB.tool === 'erase' && h.t !== 'tee' && h.t !== 'goal') {
+        if (h.t === 'body') d.bodies.splice(h.i, 1); else if (h.t === 'dust') d.picks.splice(h.i, 1); else d.hooks.splice(h.i, 1);
+        AU.play('lost'); buzz(10);
+      } else if (h.t === 'body') {
+        const b = d.bodies[h.i], sz = LAB_SIZES[b.k];
+        b.r = sz[(sz.indexOf(b.r) + 1) % sz.length]; AU.play('tick', 0.6);
+      } else if (h.t === 'hook') {
+        const k = d.hooks[h.i];
+        k[2] = LAB_TURNS[(LAB_TURNS.indexOf(k[2]) + 1) % LAB_TURNS.length]; AU.play('tick', 0.6);
+        toast('Hook swings you ' + k[2] + '\u00b0');
+      }
+    }
+    labRebuild(); labUI();
+  }
+  function labShare() {
+    const url = 'https://jahrab22-spec.github.io/orbit-golf/#lab=' + labCode(save.lab);
+    const fallback = () => {
+      const b = $('lab-box');
+      b.value = url; b.hidden = false;
+      try { b.focus(); b.select(); } catch (e) { /* ignore */ }
+      toast('Copying is blocked here. Copy the link from the box');
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(() => toast('Link copied: send it to a friend'), fallback);
+      else fallback();
+    } catch (e) { fallback(); }
+  }
+
   // ---------------------------------------------------------------- voyage: endless forged courses, 3 lives
   const VY = { run: null, job: null, waitFor: null, lastRun: null };
   function vyStart() {
@@ -501,11 +777,16 @@
     G.phase = 'aim'; G.flight = null; G.drag = null; G.sink = null; G.pending = null; G.demoShot = false;
     G.trail.length = 0; G.preview.length = 0; pops.length = 0; G.sightPts.length = 0; G.dustLine = null;
     G.cometX = G.def.tee[0]; G.cometY = G.def.tee[1];
+    if (G.mode === 'lab') { G.sightOn = !LAB.build; G.sightEnd = 1e12; }
     $('banner').hidden = true; $('win').hidden = true;
     updateHUD(); updateHint();
   }
   function abortShot() {
     if (G.phase === 'fly' && G.demoShot) { G.ghost = G.ghostNew; demoDone(true); return; }
+    if (G.mode === 'tour' && TR.run && TR.run.over) { tourNext(); return; }
+    if (G.phase === 'fly' && G.mode === 'tour' && TR.run && G.attempts >= tourMax(TR.run.h)) {   // bailing out of the last shot ends the hole
+      G.ghost = G.ghostNew; tourOut(); G.phase = 'fail'; G.endT = G.time; G.flight = null; showBanner('Out of shots'); return;
+    }
     if (G.phase === 'fly') {
       G.ghost = G.ghostNew; recordDaily('abort');
       if (G.mode === 'voyage') {   // bailing out mid-flight still costs the shot
@@ -521,6 +802,7 @@
     const v = P.launchVel(ang, power);
     G.flight = new P.Flight(G.world, G.clock, v[0], v[1]);
     G.phase = 'fly'; G.demoShot = !!demo; if (!demo) G.attempts++; G.minGoal = 1e9;
+    if (G.mode === 'tour' && TR.run) TR.run.att = G.attempts;
     G.trail.length = 0; G.ghostNew = []; G.pickOrder = []; G.dustLine = null;
     if (G.sightOn) { G.sightOn = false; G.sightPts.length = 0; }   // Star Sight lasts for one shot
     AU.play('launch', power); buzz(12);
@@ -571,13 +853,23 @@
       AU.play('lost'); buzz(20);
     }
     if (G.mode === 'voyage') vyMiss();
-    showBanner(list[(G.attempts - 1) % list.length]);
+    if (G.mode === 'tour' && TR.run && G.attempts >= tourMax(TR.run.h)) tourOut();
+    showBanner(G.mode === 'tour' && TR.run && TR.run.over ? 'Out of shots' : list[(G.attempts - 1) % list.length]);
     recordDaily(f.end);
     updateHUD();
   }
 
   function win() {
     if (G.demoShot) { demoDone(); return; }
+    if (G.mode === 'lab') {
+      const g = G.world.goal;
+      burst(g.cx, g.cy, 46, 220, '255,200,130', 1.1, 2.6);
+      rings.push({ x: g.cx, y: g.cy, t: 0, max: 0.7, r0: 10, r1: 110, rgb: '255,200,140', w: 4 });
+      AU.play('star', 2);
+      G.phase = 'fail'; G.endT = G.time;
+      showBanner('In the hole!');
+      return;
+    }
     G.phase = 'win';
     const f = G.flight, npk = G.world.picks.length;
     const got = [true, f.npick === npk, f.skim > 0];
@@ -613,6 +905,8 @@
         if (n === 3) { run.perfect++; if (run.lives < 3) { run.lives++; notes.push('+1 life'); setTimeout(() => AU.play('life'), 900); } }
         if (run.prevBest > 0 && run.score === run.prevBest + 1) notes.push('New best voyage!');
       }
+    } else if (G.mode === 'tour') {
+      if (TR.run) TR.run.cards[TR.run.h] = G.attempts;
     } else {
       const d = save.daily;
       d.stars = Math.max(d.stars | 0, n); best = d.stars;
@@ -788,9 +1082,11 @@
   function onDown(e) {
     AU.init();
     if (G.screen !== 'play' || G.drag) return;
+    if (G.mode === 'lab' && LAB.build) { if (!LAB.drag) labDown(e); return; }
     if (G.pending || (G.demo && G.demo.phase === 'watch' && G.phase === 'aim')) return;   // the Ghost is about to shoot
     if (e.button != null && e.button > 0) return;
     if (G.phase === 'fly' && G.flight && G.flight.n > 50) abortShot();          // tap mid-flight: instant retry
+    else if (G.phase === 'fail' && G.mode === 'tour' && TR.run && TR.run.over) { if (G.time - G.endT > 0.6) tourNext(); return; }   // out of shots: on to the next hole
     else if (G.phase === 'fail' && G.time - G.endT > 0.2 && !(G.mode === 'voyage' && (!VY.run || VY.run.over))) resetShot();   // tap after a miss: retry
     if (G.phase !== 'aim') return;
     e.preventDefault();
@@ -798,6 +1094,7 @@
     try { cv.setPointerCapture(e.pointerId); } catch (err) { /* fine */ }
   }
   function onMove(e) {
+    if (LAB.drag) { labMove(e); return; }
     const d = G.drag;
     if (!d || e.pointerId !== d.id) return;
     d.x = e.clientX; d.y = e.clientY;
@@ -816,6 +1113,7 @@
     if (step !== d.tick) { d.tick = step; if (d.power >= K.MIN_POWER) AU.play('tick', d.power); }
   }
   function onUp(e) {
+    if (LAB.drag) { labUp(e); return; }
     const d = G.drag;
     if (!d || e.pointerId !== d.id) return;
     onMove(e);
@@ -1763,7 +2061,9 @@
   }
 
   // ---------------------------------------------------------------- DOM UI
-  const SCREENS = { title: $('s-title'), levels: $('s-levels'), trails: $('s-trails'), daily: $('s-daily'), voyage: $('s-voyage') };
+  const SCREENS = { title: $('s-title'), levels: $('s-levels'), trails: $('s-trails'), daily: $('s-daily'), voyage: $('s-voyage'), tour: $('s-tour') };
+  const LAB_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
+  const LAB_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.5-1 10-10-3.5-3.5-10 10z"/><path d="M13.5 6.5l3.5 3.5"/></svg>';
   const LOCK = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 10V7.5a5 5 0 0 1 10 0V10h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7.5a3 3 0 0 0-6 0z"/></svg>';
   const starStr = n => '<b>' + '\u2605'.repeat(n) + '</b>' + '\u2605'.repeat(3 - n);
   const SOUND_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>';
@@ -1774,12 +2074,14 @@
     for (const k in SCREENS) SCREENS[k].hidden = k !== name;
     const play = name === 'play';
     $('hud').hidden = !play;
-    if (!play) { $('banner').hidden = true; $('win').hidden = true; $('hint').hidden = true; G.drag = null; }
+    if (!play) { $('banner').hidden = true; $('win').hidden = true; $('hint').hidden = true; G.drag = null; LAB.drag = null; }
+    labUI();
     if (name === 'title') buildTitle();
     else if (name === 'levels') buildLevels();
     else if (name === 'trails') buildTrails();
     else if (name === 'daily') buildDaily();
     else if (name === 'voyage') buildVoyage();
+    else if (name === 'tour') buildTour();
   }
   function buildVoyage() {
     const v = save.voyage, last = VY.lastRun, run = VY.run;
@@ -1820,6 +2122,8 @@
     $('t-stars').textContent = totalStars() + ' / ' + LEVELS.length * 3;
     const vb = save.voyage.best | 0;
     $('b-voyage-sub').textContent = VY.run && !VY.run.over ? 'Voyage in progress: course ' + (VY.run.n + 1) : vb ? 'Endless courses \u00b7 best ' + vb : 'Endless new courses, 3 lives';
+    const tg = TOURS.filter((t, i) => save.tour.best['c' + i] && save.tour.best['c' + i].m === 3).length;
+    $('b-tour-sub').textContent = TR.run ? 'Round in progress: hole ' + (TR.run.h + 1) : tg ? 'Golf rounds \u00b7 ' + tg + ' of ' + TOURS.length + ' gold' : 'Nine holes against par';
     soundIcon();
   }
   function soundIcon() {
@@ -1912,6 +2216,22 @@
     if (!G.def) return;
     const npk = G.world.picks.length, got = G.flight && G.phase !== 'aim' ? G.flight.npick : 0;
     $('hud-title').textContent = G.mode === 'daily' ? 'Daily \u00b7 ' + G.def.name : G.mode === 'voyage' ? 'Voyage ' + (G.idx + 1) + ' \u00b7 ' + G.def.name : (G.idx + 1) + ' \u00b7 ' + G.def.name;
+    if (G.mode === 'lab') {
+      $('hud-title').textContent = 'Space Lab';
+      $('hud-sub').textContent = LAB.build ? 'Building \u00b7 tap \u25B6 to fling' : 'Flinging \u00b7 tap \u270E to build';
+      $('b-sight').hidden = true; $('b-ghost').hidden = true;
+      return;
+    }
+    if (G.mode === 'tour') {
+      const run = TR.run || TR.last;
+      $('hud-title').textContent = 'Hole ' + (G.idx + 1) + ' \u00b7 ' + G.def.name;
+      if (run) {
+        const max = run.pars[G.idx] + 3, n = Math.min(max, G.attempts + (G.phase === 'aim' ? 1 : 0));
+        $('hud-sub').textContent = (npk ? '\u2726 ' + got + '/' + npk + '  \u00b7  ' : '') + 'Par ' + run.pars[G.idx] + '  \u00b7  Shot ' + Math.max(1, n) + '/' + max + '  \u00b7  ' + fmtPar(tourTotal(run));
+      }
+      $('b-sight').hidden = true; $('b-ghost').hidden = true;
+      return;
+    }
     if (G.mode === 'voyage') {
       const run = VY.run || VY.lastRun, L = run ? Math.max(0, run.lives) : 0;
       $('hud-sub').innerHTML = '<span class="lives">' + '\u2665'.repeat(L) + '\u2661'.repeat(3 - L) + '</span>  \u00b7  ' +
@@ -1954,6 +2274,7 @@
       else if (G.attempts === 1 && G.mode === 'daily') text = 'Your last path stays faint. Adjust and fire';
       if (G.sightOn) text = 'Star Sight is on: drag to see the whole path';
       else if (G.mode === 'level' && G.attempts >= 3 && !save.sightTip && save.sight > 0) text = 'Stuck? Tap the eye for Star Sight';
+      if (G.mode === 'lab') text = LAB.build && !LAB.used ? 'Pick a thing below, tap to place it. Tap it again to resize, drag to move' : '';
       if (G.demo && G.demo.phase === 'watch') text = 'Ghost demo: watch the winning shot';
       else if (G.demo && G.demo.phase === 'guide') text = G.world.isMoving ? 'Put your comet on the Ghost. Let go before the ring fills' : 'Drag until your comet sits on the Ghost';
       else if (G.mode === 'level' && G.attempts >= 5 && !save.ghostTip && save.ghost > 0 && demoSol()) text = 'Really stuck? The Ghost can show you the shot';
@@ -1966,7 +2287,9 @@
   function showBanner(text) {
     $('banner-t').textContent = text;
     const run = VY.run;
-    $('banner-s').textContent = G.mode !== 'voyage' || !run ? 'Tap to retry'
+    const tr = TR.run;
+    $('banner-s').textContent = G.mode === 'lab' ? 'Tap to fling again' : G.mode === 'tour' && tr ? (tr.over ? 'You score ' + tr.cards[tr.h] + ' \u00b7 tap for the next hole' : 'Shot ' + G.attempts + ' of ' + tourMax(tr.h) + ' \u00b7 tap to retry')
+      : G.mode !== 'voyage' || !run ? 'Tap to retry'
       : run.over ? 'Out of lives' : '\u2665 ' + run.lives + (run.lives === 1 ? ' life' : ' lives') + ' left \u00b7 tap to retry';
     const b = $('banner');
     b.hidden = false;
@@ -1980,16 +2303,20 @@
     $('w-dust').textContent = npk ? 'Stardust ' + npick + '/' + npk : 'Stardust';
     for (let i = 0; i < 3; i++) $('w-s' + i).classList.remove('on');
     const d = save.daily, run = VY.run;
-    $('w-retry').hidden = G.mode === 'voyage';
-    $('w-best').textContent = G.mode === 'voyage' && run
+    $('w-retry').hidden = G.mode === 'voyage' || G.mode === 'tour';
+    const tr = TR.run;
+    if (G.mode === 'tour' && tr) $('w-title').textContent = tourLabel(G.attempts, tr.pars[tr.h]);
+    $('w-best').textContent = G.mode === 'tour' && tr ? 'Hole ' + (tr.h + 1) + ' of ' + tr.ids.length + ' \u00b7 total ' + fmtPar(tourTotal(tr))
+      : G.mode === 'voyage' && run
       ? run.score + (run.score === 1 ? ' course' : ' courses') + ' cleared \u00b7 \u2665 ' + run.lives
       : G.mode === 'daily'
       ? (d.cleared ? 'Holed in ' + d.shots.length + (d.shots.length === 1 ? ' shot' : ' shots') + ' today' : '')
       : best > n ? 'Best: ' + '\u2605'.repeat(best) + '\u2606'.repeat(3 - best) : G.attempts === 1 ? 'First try!' : '';
     const next = $('w-next');
     if (G.mode === 'daily') next.textContent = 'Copy result';
+    else if (G.mode === 'tour') next.textContent = tr && tr.h + 1 < tr.ids.length ? 'Next hole' : 'Scorecard';
     else next.textContent = G.idx + 1 < LEVELS.length ? 'Next' : 'Finish';
-    $('w-menu').setAttribute('aria-label', G.mode === 'daily' ? 'Daily screen' : G.mode === 'voyage' ? 'Voyage screen' : 'Course list');
+    $('w-menu').setAttribute('aria-label', G.mode === 'tour' ? 'Tour screen' : G.mode === 'daily' ? 'Daily screen' : G.mode === 'voyage' ? 'Voyage screen' : 'Course list');
     $('win').hidden = false;
     $('hint').hidden = true;
     got.forEach((on, i) => {
@@ -2020,7 +2347,7 @@
     toastTimer = setTimeout(() => { toastQ.shift(); showToast(); }, 2200);
   }
 
-  function backFromPlay() { $('vy-wait').hidden = true; showScreen(G.mode === 'daily' ? 'daily' : G.mode === 'voyage' ? 'voyage' : 'levels'); }
+  function backFromPlay() { $('vy-wait').hidden = true; showScreen(G.mode === 'daily' ? 'daily' : G.mode === 'voyage' ? 'voyage' : G.mode === 'tour' ? 'tour' : G.mode === 'lab' ? 'title' : 'levels'); }
 
   function click(id, fn) {
     $(id).addEventListener('click', e => { AU.init(); AU.play('ui'); fn(e); });
@@ -2036,6 +2363,21 @@
   $('b-ghost').addEventListener('click', () => { AU.init(); useGhost(); });
   click('d-play', playDaily);
   click('b-voyage', () => showScreen('voyage'));
+  click('b-tour', () => showScreen('tour'));
+  click('b-lab-open', labOpen);
+  click('b-lab', () => labMode(!LAB.build));
+  click('lab-clear', () => { save.lab = labDefault(); save.lab.bodies = []; save.lab.picks = []; labRebuild(); labUI(); toast('Cleared: a fresh patch of space'); });
+  click('lab-share', labShare);
+  document.querySelectorAll('#lab-bar .lt').forEach(b => b.addEventListener('click', () => { AU.init(); AU.play('ui'); LAB.tool = b.dataset.t; labUI(); }));
+  click('t-resume', () => { if (TR.run) tourHole(TR.run.h, true); });
+  click('t-copy', copyTour);
+  $('t-cups').addEventListener('click', e => {
+    const b = e.target.closest('.cup');
+    if (!b) return;
+    AU.init(); AU.play('ui');
+    const c = b.dataset.c;
+    tourStart(c === 'wild' ? 'wild' : +c.slice(1));
+  });
   click('v-play', () => { if (!$('v-play').disabled) vyStart(); });
   click('v-resume', () => { if (VY.run) vyGo(VY.run.n); });
   click('v-copy', copyVoyage);
@@ -2045,6 +2387,7 @@
   click('w-next', () => {
     if (G.mode === 'daily') { copyResult(); return; }
     if (G.mode === 'voyage') { if (VY.run) vyGo(VY.run.n + 1); else showScreen('voyage'); return; }
+    if (G.mode === 'tour') { tourNext(); return; }
     if (G.idx + 1 < LEVELS.length) startLevel(G.idx + 1);
     else { toast('Every course cleared. Now chase the stars!'); showScreen('levels'); }
   });
@@ -2074,6 +2417,7 @@
     data = data || {};
     $('loading').hidden = true;
     if (data.screen === 'play' && data.mode === 'voyage') showScreen('voyage');
+    else if (data.screen === 'play' && (data.mode === 'tour' || data.mode === 'lab')) showScreen(data.mode === 'tour' ? 'tour' : 'title');
     else if (data.screen === 'play') { if (data.mode === 'daily') playDaily(); else startLevel(data.idx | 0); }
     else showScreen(SCREENS[data.screen] ? data.screen : 'title');
     let fresh = 0;
@@ -2082,6 +2426,10 @@
       persist();
       setTimeout(() => toast('Your stars lit up ' + fresh + (fresh > 1 ? ' constellations' : ' constellation') + '! New trails unlocked'), 700);
     }
+    try {   // a shared Space Lab link opens straight into that layout
+      const m = /#lab=([^&]+)/.exec(location.hash || '');
+      if (m) { save.lab = labParse(decodeURIComponent(m[1])); persist(); history.replaceState(null, '', location.pathname + location.search); labOpen(); setTimeout(() => toast('A friend\u2019s Space Lab: fling away!'), 400); }
+    } catch (e) { /* bad link: ignore */ }
     requestAnimationFrame(frame);
   }
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
@@ -2091,5 +2439,5 @@
     for (let t = 0; t < sec; t += 1 / 60) { G.time += 1 / 60; if (G.screen === 'play') updatePlay(1 / 60); if (VY.job) vyPump(20); updateFx(1 / 60); }
     render();
   }
-  window.OrbitGolf = { G, VY, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, useGhost, SOL, showScreen, vyStart, vyPump };
+  window.OrbitGolf = { G, VY, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, useGhost, SOL, TR, tourStart, tourNext, LAB, labOpen, labMode, labCode, labParse, showScreen, vyStart, vyPump };
 })();
