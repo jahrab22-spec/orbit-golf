@@ -140,6 +140,17 @@
       tone('sine', 220, 880, 0.25, 0.14);
       tone('triangle', 440, 1320, 0.2, 0.05, 0.05);
     },
+    flip() {   // a gravity switch: a relay clunk, then the pitch turns over
+      noise('bandpass', 1400, 500, 0.08, 0.14, 0, 3);
+      tone('square', 330, 660, 0.08, 0.04, 0.01);
+      tone('sine', 700, 240, 0.32, 0.13, 0.07);
+      tone('triangle', note(7), note(19), 0.24, 0.06, 0.12);
+    },
+    hook() {   // a hook post catches: a springy twang that winds up
+      tone('triangle', 330, 990, 0.2, 0.12);
+      tone('sine', 165, 495, 0.24, 0.1, 0.02);
+      noise('bandpass', 3200, 1300, 0.12, 0.06, 0, 5);
+    },
     life() { tone('triangle', note(7), note(12), 0.2, 0.1); tone('sine', note(19), 0, 0.4, 0.06, 0.12); },
     gameover() { [7, 4, 0, -5].forEach((n, i) => tone('triangle', note(n), 0, 0.45, 0.1, i * 0.16)); },
     ui() { tone('triangle', 660, 520, 0.06, 0.07); },

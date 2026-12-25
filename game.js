@@ -63,6 +63,8 @@
     { name: 'The Owl', pts: [[28, 8], [42, 20], [58, 20], [72, 8], [72, 40], [50, 58], [28, 40], [50, 36]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 0], [1, 7], [7, 2]] },
     { name: 'The Crown', pts: [[14, 54], [12, 22], [32, 38], [50, 8], [68, 38], [88, 22], [86, 54], [50, 54]], lines: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 0]] }
   ];
+  // galaxies from 14 on (levels3.js) carry their own constellation
+  WORLDS.forEach((w, wi) => { if (!CONST[wi] && w.con) CONST[wi] = w.con; });
 
   // ---------------------------------------------------------------- trails
   const TRAILS = [
@@ -85,8 +87,13 @@
     { id: 'bubblegum', name: 'Bubblegum', con: 9, stops: [[255, 240, 250], [255, 120, 220], [120, 200, 255]] },
     { id: 'brass', name: 'Brass', con: 10, stops: [[255, 245, 215], [230, 180, 90], [140, 90, 40]] },
     { id: 'riddle', name: 'Riddle', con: 11, stops: [[230, 255, 230], [160, 120, 255], [60, 220, 160]] },
-    { id: 'crown', name: 'Crown', con: 12, stops: [[255, 255, 240], [255, 215, 90], [255, 70, 70]] }
-  ];
+    { id: 'crown', name: 'Crown', con: 12, stops: [[255, 255, 240], [255, 215, 90], [255, 70, 70]] },
+    { id: 'pinwheel', name: 'Pinwheel', con: 13, stops: [[255, 250, 235], [200, 255, 120], [205, 160, 255]] },
+    { id: 'carnival', name: 'Carnival', con: 14, stops: [[255, 245, 230], [255, 120, 160], [255, 200, 60]] },
+    { id: 'eureka', name: 'Eureka', con: 15, stops: [[255, 255, 225], [255, 230, 110], [80, 200, 255]] },
+    { id: 'rocket', name: 'Rocket', con: 16, stops: [[255, 255, 255], [255, 175, 90], [255, 60, 40]] },
+    { id: 'hourglass', name: 'Hourglass', con: 17, stops: [[255, 248, 225], [240, 200, 130], [120, 160, 255]] }
+  ].filter(t => t.con == null || t.con < WORLDS.length);
   const trailById = id => TRAILS.find(t => t.id === id) || TRAILS[0];
   const trailOpen = t => (t.con != null ? conDone(t.con) : t.daily ? (save.dailyWins | 0) > 0 : totalStars() >= t.need);
   function hsl2rgb(h, s, l) {
@@ -125,7 +132,12 @@
     { top: '#33082e', mid: '#1b0a26', bot: '#08040e', neb: ['240,80,190', '90,160,240', '200,60,220', '255,120,170', '120,90,240'], dens: 1 },
     { top: '#1c1a2a', mid: '#0f0e1b', bot: '#050509', neb: ['170,120,50', '90,90,150', '150,100,60', '60,70,120', '190,150,80'], dens: 1.4 },
     { top: '#0a2024', mid: '#0a0d22', bot: '#03040b', neb: ['40,160,120', '90,60,180', '30,120,150', '110,80,200', '50,190,140'], dens: 1.3 },
-    { top: '#300808', mid: '#140406', bot: '#050102', neb: ['200,40,40', '220,150,40', '150,20,40', '180,90,20', '120,20,60'], dens: 1.6 }
+    { top: '#300808', mid: '#140406', bot: '#050102', neb: ['200,40,40', '220,150,40', '150,20,40', '180,90,20', '120,20,60'], dens: 1.6 },
+    { top: '#14233a', mid: '#0c1426', bot: '#04060d', neb: ['150,200,90', '140,100,220', '60,160,220', '200,150,60', '90,200,170'], dens: 1.1 },
+    { top: '#2e0f2a', mid: '#170a20', bot: '#07040b', neb: ['230,90,140', '240,170,50', '120,80,220', '60,170,230', '220,110,90'], dens: 1 },
+    { top: '#0d1f2e', mid: '#0a1222', bot: '#03050b', neb: ['230,200,90', '60,170,230', '120,90,210', '200,160,60', '40,140,180'], dens: 1.2 },
+    { top: '#2a130a', mid: '#160b0c', bot: '#060304', neb: ['240,130,60', '200,60,50', '90,110,200', '230,170,80', '150,60,120'], dens: 1 },
+    { top: '#1d1a30', mid: '#100e1e', bot: '#05050b', neb: ['200,170,110', '90,120,220', '170,130,80', '70,90,170', '220,190,130'], dens: 1.4 }
   ];
   const bgs = new Map();
   function themeNow() {
@@ -682,6 +694,42 @@
     } else if (ev.e === 'field') {
       ev.f.hitT = G.time;
       AU.play('field'); buzz(6);
+    } else if (ev.e === 'wind') {
+      ev.s.hitT = G.time;
+      AU.play('neb');
+      for (let i = 0; i < 10; i++) {
+        const a = ev.s.a + (Math.random() - 0.5) * 0.5, sp = 70 + Math.random() * 130;
+        spawn(ev.x, ev.y, Math.cos(a) * sp, Math.sin(a) * sp, 0.4 + Math.random() * 0.3, 1.2 + Math.random() * 1.2, WINDC, 1.5);
+      }
+    } else if (ev.e === 'switch') {
+      const s = ev.s, c = SWCOL[s.id % SWCOL.length], L = G.world.flipb.filter(b => b.flip.id === s.id);
+      s.hitT = G.time;
+      let txt = 'Flipped!';
+      const say = b => b.flip.a === 0 ? 'Gravity off!' : b.flip.b === 0 ? 'Gravity on!' : b.flip.a < 0 ? 'Push!' : 'Pull!';
+      if (L.length && L.every(b => say(b) === say(L[0]))) txt = say(L[0]);
+      pop(txt, s.x, s.y - 22, `rgb(${c})`);
+      AU.play('flip'); buzz([8, 24, 8]);
+      burst(s.x, s.y, 20, 140, c, 0.6, 2.2);
+      rings.push({ x: s.x, y: s.y, t: 0, max: 0.4, r0: 6, r1: 34, rgb: c, w: 2.5 });
+      for (const b of L) {
+        b.flipT = G.time;
+        rings.push({ x: b.cx, y: b.cy, t: 0, max: 0.55, r0: b.cr + 4, r1: b.cr + 48, rgb: c, w: 3 });
+      }
+      G.shake = Math.max(G.shake, 3);
+    } else if (ev.e === 'hook') {
+      const o = ev.o;
+      o.hitT = G.time;
+      pop('Hooked!', o.x, o.y - o.r - 14, `rgb(${HOOKC})`);
+      AU.play('hook'); buzz(12);
+      rings.push({ x: o.x, y: o.y, t: 0, max: 0.35, r0: o.r * 0.4, r1: o.r + 12, rgb: HOOKC, w: 2.5 });
+      burst(ev.x, ev.y, 10, 90, HOOKC, 0.45, 1.8);
+    } else if (ev.e === 'unhook') {
+      const sp = Math.hypot(f.vx, f.vy) || 1, ux = f.vx / sp, uy = f.vy / sp;
+      for (let i = 0; i < 12; i++) {
+        const k = 60 + Math.random() * 120;
+        spawn(ev.x, ev.y, ux * k + (Math.random() - 0.5) * 50, uy * k + (Math.random() - 0.5) * 50, 0.35 + Math.random() * 0.3, 1.3 + Math.random() * 1.4, HOOKC, 3);
+      }
+      AU.play('tick', 1);
     }
   }
 
@@ -905,13 +953,14 @@
     }
     cx.setLineDash([]);
     for (let i = 0; i < w.nebulae.length; i++) drawNebula(w.nebulae[i], i, time);
+    if (w.winds && w.winds.length) drawWinds(w, time);
     for (const f of w.fields) drawField(f, time);
     drawWorms(w, time);
     // gravity wells pulse inward
     cx.lineWidth = 1.3;
     for (let i = 0; i < w.pull.length; i++) {
       const b = w.pull[i];
-      if (b.k === 'goal' || b.m <= 0) continue;
+      if (b.k === 'goal' || b.m <= 0 || b.flip) continue;   // switch-linked bodies draw their own wells (drawFlips)
       const sc = popScale(i);
       if (sc < 1) continue;
       const pul = b.k === 'pulsar', reach = b.cr + 14 + Math.sqrt(pul ? b.m0 : b.m) / 26;
@@ -928,7 +977,10 @@
     const fl = G.screen === 'play' && G.flight && G.phase !== 'aim' && w === G.world ? G.flight : null;
     for (const g of w.gates) drawGate(g, time, !(fl && (fl.keys & (1 << g.id))));
     for (let i = 0; i < w.boosts.length; i++) drawBoost(w.boosts[i], time, fl && (fl.boosted & (1 << i)));
+    if (w.switches && w.switches.length) drawSwitches(w, fl ? fl.sw : 0, time);
+    if (w.hooks && w.hooks.length) drawHooks(w, fl, time);
     for (let i = 0; i < w.bodies.length; i++) drawBody(w.bodies[i], i, time);
+    if (w.flipb && w.flipb.length) drawFlips(w, fl ? fl.sw : 0, time);
     drawGoal(w.goal, time);
   }
 
@@ -1216,6 +1268,145 @@
       cx.stroke();
     }
     cx.globalCompositeOperation = 'source-over';
+  }
+
+  // ---------------------------------------------------------------- toys: solar wind, gravity switches, hook posts
+  const WINDC = '200,232,255', HOOKC = '200,255,120', SWCOL = ['205,160,255', '255,175,90'];
+  function chevron(px, py, ca, sa, s) {   // a little arrowhead pointing along (ca, sa)
+    cx.beginPath();
+    cx.moveTo(px - ca * s - sa * s * 1.2, py - sa * s + ca * s * 1.2); cx.lineTo(px + ca * s * 0.4, py + sa * s * 0.4); cx.lineTo(px - ca * s + sa * s * 1.2, py - sa * s - ca * s * 1.2);
+    cx.stroke();
+  }
+  function drawWinds(w, time) {
+    for (let i = 0; i < w.winds.length; i++) {
+      const s = w.winds[i], ang = Math.atan2(s.uy, s.ux), hl = s.len / 2, hw = s.hw, rel = s.a - ang;
+      const hit = s.hitT ? Math.max(0, 1 - (G.time - s.hitT) * 1.5) : 0;
+      cx.save();
+      cx.translate(s.x0 + s.ux * hl, s.y0 + s.uy * hl); cx.rotate(ang);
+      cx.globalCompositeOperation = 'lighter';
+      const gr = cx.createLinearGradient(0, -hw, 0, hw);
+      gr.addColorStop(0, `rgba(${WINDC},0.03)`); gr.addColorStop(0.5, `rgba(${WINDC},${0.1 + hit * 0.08})`); gr.addColorStop(1, `rgba(${WINDC},0.03)`);
+      cx.fillStyle = gr; cx.fillRect(-hl, -hw, s.len, hw * 2);
+      cx.setLineDash([3, 7]); cx.lineDashOffset = -time * 20;
+      cx.strokeStyle = `rgba(${WINDC},0.3)`; cx.lineWidth = 1;
+      seg(-hl, -hw, hl, -hw); seg(-hl, hw, hl, hw);
+      cx.setLineDash([]); cx.lineDashOffset = 0;
+      cx.beginPath(); cx.rect(-hl, -hw, s.len, hw * 2); cx.clip();
+      // chevrons ripple the way it blows
+      const cr = Math.cos(rel), sr = Math.sin(rel), nc = Math.max(1, Math.round(s.len / 70));
+      cx.lineCap = 'round'; cx.lineJoin = 'round'; cx.lineWidth = 2;
+      for (let k = 0; k < nc; k++) {
+        const px = -hl + (k + 0.5) * s.len / nc, ph = (px * cr) / 60 - time * 2.2;
+        cx.strokeStyle = `rgba(235,246,255,${0.16 + 0.22 * (0.5 + 0.5 * Math.sin(ph * 2.5))})`;
+        chevron(px, 0, cr, sr, 6);
+      }
+      // streaks fly through it
+      cx.rotate(rel);
+      const R = Math.hypot(hl, hw), n = Math.max(9, Math.round(s.len * hw / 260)), sp = 60 + Math.abs(s.s) * 0.22;
+      cx.lineWidth = 1.6;
+      for (let k = 0; k < n; k++) {
+        const lat = -R + 2 * R * ((k * 0.618034) % 1), L = 12 + (k % 4) * 6, span = 2 * R + L;
+        const x = -R + ((time * sp * (0.75 + 0.5 * ((k * 0.377) % 1)) + k * 97) % span), a = 0.4 + 0.4 * ((k * 0.73) % 1) + hit * 0.3;
+        cx.strokeStyle = `rgba(${WINDC},${a * 0.35})`; seg(x - L, lat, x - L * 0.45, lat);
+        cx.strokeStyle = `rgba(${WINDC},${a})`; seg(x - L * 0.45, lat, x, lat);
+      }
+      cx.restore();
+      cx.globalCompositeOperation = 'source-over';
+    }
+  }
+  function drawSwitches(w, on, time) {
+    for (let i = 0; i < w.switches.length; i++) {
+      const s = w.switches[i], c = SWCOL[s.id % SWCOL.length], hit = !!(on & (1 << s.id));
+      const e = hit ? Math.max(0, 1 - (G.time - (s.hitT || -9)) * 2) : 0;
+      // faint wires to every body this switch controls
+      cx.setLineDash([2, 6]); cx.lineDashOffset = -time * (hit ? 34 : 9);
+      cx.strokeStyle = `rgba(${c},${hit ? 0.34 : 0.2})`; cx.lineWidth = 1.2;
+      for (const b of w.flipb) if (b.flip.id === s.id) seg(s.x, s.y, b.cx, b.cy);
+      cx.setLineDash([]); cx.lineDashOffset = 0;
+      cx.globalCompositeOperation = 'lighter';
+      glow(c, s.x, s.y, 24 + e * 22, hit ? 0.95 : 0.5 + 0.2 * Math.sin(time * 4 + i));
+      cx.globalCompositeOperation = 'source-over';
+      if (!hit) {
+        cx.setLineDash([3, 4]); cx.lineDashOffset = -time * 12;
+        cx.strokeStyle = `rgba(${c},0.6)`; cx.lineWidth = 1.2;
+        cx.beginPath(); cx.arc(s.x, s.y, 15, 0, TAU); cx.stroke();
+        cx.setLineDash([]); cx.lineDashOffset = 0;
+      }
+      cx.fillStyle = hit ? `rgb(${c})` : '#170c28';
+      cx.beginPath(); cx.arc(s.x, s.y, 10, 0, TAU); cx.fill();
+      cx.strokeStyle = `rgb(${c})`; cx.lineWidth = 2;
+      cx.beginPath(); cx.arc(s.x, s.y, 10, 0, TAU); cx.stroke();
+      cx.strokeStyle = hit ? '#1c0f30' : '#f4ecff'; cx.lineWidth = 2; cx.lineCap = 'round';   // a power glyph
+      cx.beginPath(); cx.arc(s.x, s.y + 0.6, 5, -Math.PI / 2 + 0.8, Math.PI * 1.5 - 0.8); cx.stroke();
+      seg(s.x, s.y - 6.2, s.x, s.y - 0.8);
+    }
+  }
+  function drawFlips(w, on, time) {
+    for (const b of w.flipb) {
+      const f = b.flip, c = SWCOL[f.id % SWCOL.length], mul = on & (1 << f.id) ? f.a : f.b, r = b.cr;
+      const e = Math.max(0, 1 - (G.time - (b.flipT || -9)) * 1.5), reach = r + 16 + Math.sqrt(b.m0) / 26;
+      if (mul === 0) {   // asleep: no pull
+        cx.fillStyle = 'rgba(8,6,22,0.55)';
+        cx.beginPath(); cx.arc(b.cx, b.cy, b.r + 1, 0, TAU); cx.fill();
+      }
+      cx.globalCompositeOperation = 'lighter';
+      if (mul !== 0) {   // pull rings flow in, push rings flow out
+        const amp = (mul < 0 ? 0.3 : 0.2) * Math.min(1, Math.abs(mul));
+        cx.lineWidth = 1.4;
+        for (let k = 0; k < 2; k++) {
+          let u = (time * 0.45 + k / 2) % 1;
+          if (mul < 0) u = 1 - u;
+          cx.strokeStyle = `rgba(${c},${Math.sin(u * Math.PI) * amp})`;
+          cx.beginPath(); cx.arc(b.cx, b.cy, lerp(reach, r + 4, u), 0, TAU); cx.stroke();
+        }
+        if (mul < 0) {   // pushing: arrows stream outward
+          const d0 = r + 10 + (time * 14) % 10;
+          cx.strokeStyle = `rgba(${c},0.7)`; cx.lineWidth = 2; cx.lineCap = 'round'; cx.lineJoin = 'round';
+          for (let k = 0; k < 6; k++) {
+            const a = (k / 6) * TAU + time * 0.25, ca = Math.cos(a), sa = Math.sin(a);
+            chevron(b.cx + ca * d0, b.cy + sa * d0, ca, sa, 4);
+          }
+        }
+      }
+      if (e > 0) glow(c, b.cx, b.cy, r * 1.8 + 20, e * 0.8);
+      cx.globalCompositeOperation = 'source-over';
+      cx.setLineDash([4, 5]); cx.lineDashOffset = time * 6;
+      cx.strokeStyle = `rgba(${c},${0.55 + 0.4 * e})`; cx.lineWidth = 1.6;
+      cx.beginPath(); cx.arc(b.cx, b.cy, r + 5, 0, TAU); cx.stroke();
+      cx.setLineDash([]); cx.lineDashOffset = 0;
+    }
+  }
+  function drawHooks(w, fl, time) {
+    for (let i = 0; i < w.hooks.length; i++) {
+      const o = w.hooks[i], riding = !!(fl && fl.hk && fl.hk.o === o && G.phase === 'fly');
+      const used = fl && (fl.hooked & (1 << i)) && !riding, al = used ? 0.32 : 1;
+      const hit = o.hitT ? Math.max(0, 1 - (G.time - o.hitT) * 2) : 0;
+      cx.globalCompositeOperation = 'lighter';
+      glow(HOOKC, o.x, o.y, o.r * 1.25 + hit * 14, (0.32 + hit * 0.5 + (riding ? 0.3 : 0)) * al);
+      cx.setLineDash([5, 5]); cx.lineDashOffset = -time * 10;
+      cx.strokeStyle = `rgba(${HOOKC},${0.55 * al})`; cx.lineWidth = 1.4;
+      cx.beginPath(); cx.arc(o.x, o.y, o.r, 0, TAU); cx.stroke();
+      cx.setLineDash([]); cx.lineDashOffset = 0;
+      // how far it turns you: an arc with an arrowhead at each end, either way round
+      const rr = o.r * 0.6, a0 = time * 0.9 + i * 1.3, span = Math.min(o.turn, TAU - 0.6);
+      cx.strokeStyle = `rgba(${HOOKC},${0.9 * al})`; cx.lineWidth = 2; cx.lineCap = 'round'; cx.lineJoin = 'round';
+      cx.beginPath(); cx.arc(o.x, o.y, rr, a0, a0 + span); cx.stroke();
+      for (const [th, d] of [[a0 + span, 1], [a0, -1]]) {
+        const ca = Math.cos(th), sa = Math.sin(th);
+        chevron(o.x + ca * rr, o.y + sa * rr, -sa * d, ca * d, 3.6);
+      }
+      if (riding) {   // the tether
+        cx.strokeStyle = `rgba(${HOOKC},0.85)`; cx.lineWidth = 2.2;
+        seg(o.x, o.y, G.cometX, G.cometY);
+        cx.strokeStyle = 'rgba(250,255,235,0.9)'; cx.lineWidth = 0.9;
+        seg(o.x, o.y, G.cometX, G.cometY);
+      }
+      cx.globalCompositeOperation = 'source-over';
+      cx.fillStyle = used ? '#5d6b48' : '#f6ffe8';
+      cx.beginPath(); cx.arc(o.x, o.y, 4.2, 0, TAU); cx.fill();
+      cx.strokeStyle = `rgba(${HOOKC},${al})`; cx.lineWidth = 1.6;
+      cx.beginPath(); cx.arc(o.x, o.y, 6.2, 0, TAU); cx.stroke();
+    }
   }
 
   function drawPicks(w, got, time) {

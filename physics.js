@@ -24,6 +24,8 @@
     BOOST_R: 17,             // boost ring reach
     GATE_W: 3,               // half thickness of a laser gate
     WORM_R: 16,
+    SWITCH_R: 16,            // gravity switch reach
+    HOOK_R: 26,              // default hook post reach (the comet swings round at this radius)
     SOFT2: 64
   };
   const DENSITY = { planet: 4860, sun: 6480, moon: 4680 };
@@ -40,9 +42,13 @@
       c: d.c || null, seed: d.seed || 0, orb: null, mv: null,
       sk: k === 'planet' || k === 'sun' || k === 'moon' || k === 'pulsar',
       bnc: k === 'jelly' ? (d.e != null ? d.e : 0.9) : 0,     // jelly moons bounce the comet instead of breaking it
-      m0: m, pulse: null, str: 1
+      m0: m, pulse: null, str: 1, flip: null
     };
     if (k === 'pulsar') b.pulse = { w: d.pw || 1.6, p: (d.pp || 0) * DEG };   // gravity throbs from full to nothing
+    if (d.flip != null) {   // flip [id, before, after]: pull scaled by 'before' until switch id is hit, then by 'after' (-1 = push)
+      const f = [].concat(d.flip);
+      b.flip = { id: f[0] | 0, b: f[1] != null ? f[1] : 1, a: f[2] != null ? f[2] : -1 };
+    }
     if (d.orb) b.orb = { at: d.orb.at, c: d.orb.c, r: d.orb.r, w: d.orb.w || 0, p: (d.orb.p || 0) * DEG };
     if (d.mv) b.mv = { dx: d.mv[0], dy: d.mv[1], w: d.mv[2], p: (d.mv[3] || 0) * DEG };
     return b;
@@ -52,7 +58,8 @@
   function build(def) {
     const w = {
       def, tee: def.tee.slice(), bodies: [], solid: [], pull: [], moving: [], pulsars: [],
-      fields: [], nebulae: [], pads: [], keys: [], gates: [], boosts: [], worms: [], arcs: [], picks: [], goal: null
+      fields: [], nebulae: [], pads: [], keys: [], gates: [], boosts: [], worms: [], arcs: [], picks: [], goal: null,
+      winds: [], switches: [], flipb: [], hooks: []
     };
     (def.bodies || []).forEach(d => w.bodies.push(mkBody(d)));
     (def.belts || []).forEach((bt, bi) => {
@@ -76,6 +83,7 @@
       if (b.m) w.pull.push(b);
       if (b.orb || b.mv) w.moving.push(b);
       if (b.pulse) w.pulsars.push(b);
+      if (b.flip) w.flipb.push(b);
     });
     if (w.goal.m) w.pull.push(w.goal);
     if (w.goal.orb || w.goal.mv) w.moving.push(w.goal);
@@ -102,9 +110,31 @@
     (def.gates || []).forEach(g => w.gates.push({ x0: g[0], y0: g[1], x1: g[2], y1: g[3], id: g[4] || 0 }));
     // boost rings [x, y, direction in degrees, speed added]: fly through one and it flings you its way, once a shot
     (def.boosts || []).forEach(b => w.boosts.push({ x: b[0], y: b[1], a: (b[2] || 0) * DEG, s: b[3] || 220 }));
+    // solar wind [x0, y0, x1, y1, half width, push, direction in degrees]: a strip that pushes the comet while it is inside.
+    // It blows from (x0, y0) toward (x1, y1) unless a direction is given
+    (def.winds || []).forEach(p => {
+      const dx = p[2] - p[0], dy = p[3] - p[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+      const a = p[6] != null ? p[6] * DEG : Math.atan2(uy, ux), f = p[5] != null ? p[5] : 300;
+      w.winds.push({ x0: p[0], y0: p[1], x1: p[2], y1: p[3], ux, uy, len, hw: p[4] || 30, s: f, a, ax: Math.cos(a) * f, ay: Math.sin(a) * f });
+    });
+    // gravity switches [x, y, id]: fly through one and every body with flip [id, ...] changes its pull for the rest of the shot
+    (def.switches || []).forEach(p => w.switches.push({ x: p[0], y: p[1], id: p[2] || 0 }));
+    // hook posts [x, y, turn in degrees, reach]: the comet catches the post, swings round it at the same speed
+    // and lets go once its heading has turned by exactly 'turn', the way it was already curling. Once a shot
+    (def.hooks || []).forEach(p => w.hooks.push({ x: p[0], y: p[1], turn: (p[2] != null ? p[2] : 180) * DEG, r: p[3] || K.HOOK_R }));
     w.isMoving = w.moving.length > 0 || w.pulsars.length > 0 || w.arcs.some(a => a.spin);
     setTime(w, 0);
+    if (w.flipb.length) applyFlips(w, 0);
     return w;
+  }
+
+  // set the pull of every switch-linked body for a shot whose pressed switches are 'mask'
+  function applyFlips(w, mask) {
+    const L = w.flipb;
+    for (let i = 0; i < L.length; i++) {
+      const b = L[i], f = b.flip;
+      b.m = (b.pulse ? b.m0 * b.str : b.m0) * (mask & (1 << f.id) ? f.a : f.b);
+    }
   }
 
   function setTime(w, t) {
@@ -158,6 +188,14 @@
         ax += dx * k; ay += dy * k;
       }
     }
+    const Wd = w.winds;
+    if (Wd) for (let i = 0; i < Wd.length; i++) {
+      const s = Wd[i], qx = x - s.x0, qy = y - s.y0, t = qx * s.ux + qy * s.uy;
+      if (t >= 0 && t <= s.len) {
+        const n = qx * s.uy - qy * s.ux;
+        if (n < s.hw && n > -s.hw) { ax += s.ax; ay += s.ay; }
+      }
+    }
     A[0] = ax; A[1] = ay;
   }
 
@@ -172,7 +210,9 @@
     this.skim = 0; this.band = 0; this.skimmed = 0;
     this.inWorm = null; this.inField = 0; this.inNeb = 0; this.bounces = 0;
     this.keys = 0; this.boosted = 0; this.warps = 0;
+    this.sw = 0; this.flips = 0; this.inWind = 0; this.hk = null; this.hooked = 0; this.hooks = 0;
     setTime(w, tick0 * K.DT);
+    if (w.flipb.length) applyFlips(w, 0);
     accel(w, this.x, this.y);
     this.ax = A[0]; this.ay = A[1];
   }
@@ -180,15 +220,19 @@
   Flight.prototype.step = function (ev) {
     if (this.end) return;
     const w = this.w, dt = K.DT, cr = K.COMET_R;
-    this.x += this.vx * dt + 0.5 * this.ax * dt * dt;
-    this.y += this.vy * dt + 0.5 * this.ay * dt * dt;
-    this.vx += 0.5 * this.ax * dt;
-    this.vy += 0.5 * this.ay * dt;
-    this.tick++; this.n++;
-    setTime(w, this.tick * dt);
-    accel(w, this.x, this.y);
-    this.vx += 0.5 * A[0] * dt; this.vy += 0.5 * A[1] * dt;
-    this.ax = A[0]; this.ay = A[1];
+    if (this.hk) this.ride(ev);   // swinging round a hook post
+    else {
+      this.x += this.vx * dt + 0.5 * this.ax * dt * dt;
+      this.y += this.vy * dt + 0.5 * this.ay * dt * dt;
+      this.vx += 0.5 * this.ax * dt;
+      this.vy += 0.5 * this.ay * dt;
+      this.tick++; this.n++;
+      setTime(w, this.tick * dt);
+      if (w.flipb.length) applyFlips(w, this.sw);
+      accel(w, this.x, this.y);
+      this.vx += 0.5 * A[0] * dt; this.vy += 0.5 * A[1] * dt;
+      this.ax = A[0]; this.ay = A[1];
+    }
     let x = this.x, y = this.y;
 
     // nebulae: thick gas slows the comet, most at the core, so gravity bends it harder
@@ -284,6 +328,51 @@
       }
     }
 
+    // gravity switches
+    const Sw = w.switches;
+    for (let i = 0; i < Sw.length; i++) {
+      const s = Sw[i], bit = 1 << s.id;
+      if (this.sw & bit) continue;
+      dx = x - s.x; dy = y - s.y;
+      if (dx * dx + dy * dy < K.SWITCH_R * K.SWITCH_R) {
+        this.sw |= bit; this.flips++;
+        applyFlips(w, this.sw);
+        if (ev) ev.push({ e: 'switch', s });
+      }
+    }
+
+    // hook posts: catch, then ride (see ride)
+    const Hk = w.hooks;
+    if (!this.hk) {
+      for (let i = 0; i < Hk.length; i++) {
+        const o = Hk[i], bit = 1 << i;
+        if (this.hooked & bit) continue;
+        dx = x - o.x; dy = y - o.y;
+        if (dx * dx + dy * dy < o.r * o.r) {
+          const v = Math.sqrt(this.vx * this.vx + this.vy * this.vy) || 1;
+          const sg = dx * this.vy - dy * this.vx >= 0 ? 1 : -1, a0 = Math.atan2(dy, dx);
+          let lead = sg * (Math.atan2(this.vy, this.vx) - a0) - Math.PI / 2;   // how far the heading already points inward
+          lead = ((lead % TAU) + TAU + Math.PI) % TAU - Math.PI;
+          lead = lead < 0 ? 0 : lead > Math.PI / 2 ? Math.PI / 2 : lead;
+          this.hooked |= bit; this.hooks++;
+          this.hk = { o, i, sg, v, a: a0, left: o.turn + lead, da: v * dt / o.r };
+          this.x = x = o.x + o.r * Math.cos(a0); this.y = y = o.y + o.r * Math.sin(a0);
+          this.vx = -Math.sin(a0) * sg * v; this.vy = Math.cos(a0) * sg * v;
+          if (ev) ev.push({ e: 'hook', o, sg, x, y });
+          break;
+        }
+      }
+    }
+
+    // solar wind (for feedback only; the push is in accel)
+    const Wd = w.winds;
+    for (let i = 0; i < Wd.length; i++) {
+      const s = Wd[i], bit = 1 << i, qx = x - s.x0, qy = y - s.y0, t = qx * s.ux + qy * s.uy, n = qx * s.uy - qy * s.ux;
+      const inside = t >= 0 && t <= s.len && n < s.hw && n > -s.hw;
+      if (inside && !(this.inWind & bit)) { this.inWind |= bit; if (ev) ev.push({ e: 'wind', s, x, y }); }
+      else if (!inside) this.inWind &= ~bit;
+    }
+
     // shield arcs
     const R = w.arcs;
     for (let i = 0; i < R.length; i++) {
@@ -350,6 +439,25 @@
     const Bd = K.BOUNDS;
     if (x < Bd[0] || y < Bd[1] || x > Bd[2] || y > Bd[3]) { this.end = 'lost'; return; }
     if (this.n >= K.MAX_STEPS) this.end = 'orbit';
+  };
+
+  /* Swing round a hook post at constant speed, gravity ignored, then let go along the tangent. */
+  Flight.prototype.ride = function (ev) {
+    const w = this.w, h = this.hk, o = h.o, dt = K.DT;
+    this.tick++; this.n++;
+    setTime(w, this.tick * dt);
+    let da = h.da, done = false;
+    if (da >= h.left) { da = h.left; done = true; }
+    h.left -= da; h.a += h.sg * da;
+    const c = Math.cos(h.a), s = Math.sin(h.a);
+    this.x = o.x + o.r * c; this.y = o.y + o.r * s;
+    this.vx = -s * h.sg * h.v; this.vy = c * h.sg * h.v;
+    if (done) {
+      this.hk = null;
+      if (w.flipb.length) applyFlips(w, this.sw);
+      accel(w, this.x, this.y); this.ax = A[0]; this.ay = A[1];
+      if (ev) ev.push({ e: 'unhook', o, x: this.x, y: this.y });
+    }
   };
 
   function launchVel(angle, power) {
