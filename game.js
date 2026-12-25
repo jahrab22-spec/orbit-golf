@@ -92,7 +92,8 @@
     { id: 'carnival', name: 'Carnival', con: 14, stops: [[255, 245, 230], [255, 120, 160], [255, 200, 60]] },
     { id: 'eureka', name: 'Eureka', con: 15, stops: [[255, 255, 225], [255, 230, 110], [80, 200, 255]] },
     { id: 'rocket', name: 'Rocket', con: 16, stops: [[255, 255, 255], [255, 175, 90], [255, 60, 40]] },
-    { id: 'hourglass', name: 'Hourglass', con: 17, stops: [[255, 248, 225], [240, 200, 130], [120, 160, 255]] }
+    { id: 'hourglass', name: 'Hourglass', con: 17, stops: [[255, 248, 225], [240, 200, 130], [120, 160, 255]] },
+    { id: 'bulb', name: 'Bright Idea', con: 18, stops: [[255, 255, 240], [255, 240, 150], [255, 150, 60]] }
   ].filter(t => t.con == null || t.con < WORLDS.length);
   const trailById = id => TRAILS.find(t => t.id === id) || TRAILS[0];
   const trailOpen = t => (t.con != null ? conDone(t.con) : t.daily ? (save.dailyWins | 0) > 0 : totalStars() >= t.need);
@@ -137,7 +138,8 @@
     { top: '#2e0f2a', mid: '#170a20', bot: '#07040b', neb: ['230,90,140', '240,170,50', '120,80,220', '60,170,230', '220,110,90'], dens: 1 },
     { top: '#0d1f2e', mid: '#0a1222', bot: '#03050b', neb: ['230,200,90', '60,170,230', '120,90,210', '200,160,60', '40,140,180'], dens: 1.2 },
     { top: '#2a130a', mid: '#160b0c', bot: '#060304', neb: ['240,130,60', '200,60,50', '90,110,200', '230,170,80', '150,60,120'], dens: 1 },
-    { top: '#1d1a30', mid: '#100e1e', bot: '#05050b', neb: ['200,170,110', '90,120,220', '170,130,80', '70,90,170', '220,190,130'], dens: 1.4 }
+    { top: '#1d1a30', mid: '#100e1e', bot: '#05050b', neb: ['200,170,110', '90,120,220', '170,130,80', '70,90,170', '220,190,130'], dens: 1.4 },
+    { top: '#24200a', mid: '#13110a', bot: '#050403', neb: ['240,210,90', '120,90,220', '230,150,60', '70,130,200', '250,230,140'], dens: 1.2 }
   ];
   const bgs = new Map();
   function themeNow() {
