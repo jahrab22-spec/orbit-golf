@@ -105,7 +105,15 @@ svg{display:block}
 #b-sight.empty{opacity:.55}
 #b-sight.empty .badge{background:#5a5780;color:#fff}
 @keyframes sightGlow{50%{box-shadow:0 0 18px rgba(255,216,77,.55)}}
-#hint{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 22px);transform:translateX(-50%);max-width:88vw;padding:10px 16px;border-radius:14px;background:rgba(12,10,36,.72);border:1px solid var(--line);font-size:16px;text-align:center;pointer-events:none;transition:opacity .4s}
+#b-ghost{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 124px);color:#dccfff}
+#b-ghost .badge{position:absolute;right:-7px;top:-7px;min-width:21px;height:21px;padding:0 5px;border-radius:11px;background:#b9a2ff;color:#1c0f45;font-size:13px;font-weight:700;display:grid;place-items:center}
+#b-ghost.ready{border-color:rgba(200,185,255,.85);animation:ghostGlow 1.8s ease-in-out infinite}
+#b-ghost.empty{opacity:.55}
+#b-ghost.empty .badge{background:#5a5780;color:#fff}
+@keyframes ghostGlow{50%{box-shadow:0 0 18px rgba(200,185,255,.6)}}
+#hint{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 66px);transform:translateX(-50%);width:max-content;max-width:min(440px,calc(100vw - 150px));padding:8px 14px;border-radius:14px;background:rgba(12,10,36,.72);border:1px solid var(--line);font-size:15px;text-align:center;pointer-events:none;transition:opacity .4s}
+body.toasting #hint,body.aiming #hint{opacity:0}
+body.aiming #hint{transition:opacity .15s}
 #banner{position:fixed;left:50%;top:42%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;text-shadow:0 3px 12px #000}
 #banner b{display:block;font-size:34px;font-weight:700;color:#fff;white-space:nowrap}
 #banner span{display:inline-block;margin-top:6px;font-size:17px;color:var(--cy);padding:6px 14px;border-radius:12px;background:rgba(10,8,30,.6)}
@@ -146,6 +154,7 @@ svg{display:block}
   <button id="b-menu" class="icon" aria-label="Back to menu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <div id="hud-mid"><div id="hud-title"></div><div id="hud-sub"></div></div>
   <button id="b-sight" class="icon" aria-label="Star Sight" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><path d="M12 8.6l1 2.2 2.4.3-1.8 1.6.5 2.4L12 13.9l-2.1 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="currentColor" stroke-width="1"/></svg><span class="badge" id="sight-n">3</span></button>
+  <button id="b-ghost" class="icon" aria-label="Ghost demo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10a7 7 0 0 1 14 0v10l-2.3-1.6L14.4 20 12 18.4 9.6 20l-2.3-1.6z"/><circle cx="9.5" cy="10.5" r="1.1" fill="currentColor"/><circle cx="14.5" cy="10.5" r="1.1" fill="currentColor"/></svg><span class="badge" id="ghost-n">0</span></button>
   <button id="b-retry" class="icon" aria-label="Retry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
 </div>
 <div id="hint" hidden></div>
@@ -270,6 +279,7 @@ svg{display:block}
 <script src="levels.js"></script>
 <script src="daily.js"></script>
 <script src="audio.js"></script>
+<script src="solutions.js"></script>
 <script src="game.js"></script>
 </body>
 </html>

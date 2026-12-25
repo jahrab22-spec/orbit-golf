@@ -146,6 +146,11 @@
       tone('sine', 700, 240, 0.32, 0.13, 0.07);
       tone('triangle', note(7), note(19), 0.24, 0.06, 0.12);
     },
+    ghost() {   // the Ghost: a soft rising and falling wooo
+      tone('sine', 300, 620, 0.45, 0.07);
+      tone('sine', 620, 320, 0.55, 0.05, 0.4);
+      tone('triangle', note(12), note(19), 0.3, 0.035, 0.12);
+    },
     hook() {   // a hook post catches: a springy twang that winds up
       tone('triangle', 330, 990, 0.2, 0.12);
       tone('sine', 165, 495, 0.24, 0.1, 0.02);

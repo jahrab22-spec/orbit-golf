@@ -3,6 +3,7 @@
   'use strict';
   const P = window.OGPhys, K = P.K, DY = window.OGDaily, AU = window.OGAudio, FG = window.OGForge;
   const LEVELS = window.OGLevels.levels, WORLDS = window.OGLevels.worlds;
+  const SOL = window.OGSolutions || {};   // one 3-star shot per course, for the Ghost demo
   const $ = id => document.getElementById(id);
   const TAU = Math.PI * 2;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -29,6 +30,7 @@
   // ---------------------------------------------------------------- save
   const SAVE_KEY = 'orbit-golf-v1';
   const SIGHT_MAX = 3;   // Star Sight hints you can hold at once
+  const GHOST_MAX = 3;   // Ghost demos you can hold at once
   const save = { stars: {}, trail: 'ion', muted: false, daily: null, dailyWins: 0, tut: false, sight: SIGHT_MAX, cons: [], voyage: null };
   try {
     const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
@@ -38,6 +40,8 @@
   if (typeof save.sight !== 'number' || !(save.sight >= 0)) save.sight = SIGHT_MAX;
   if (!Array.isArray(save.cons)) save.cons = [];
   if (!save.voyage || typeof save.voyage !== 'object') save.voyage = { best: 0, bestStars: 0, runs: 0 };
+  // players who already have 30+ stars start with two Ghost demos; new players get their first at course 10
+  if (typeof save.ghost !== 'number' || !(save.ghost >= 0)) save.ghost = Object.keys(save.stars).reduce((a, k) => a + (save.stars[k] | 0), 0) >= 30 ? 2 : 0;
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ } }
   function totalStars() { let n = 0; for (const k in save.stars) n += save.stars[k] | 0; return n; }
   function galaxyLevels(wi) { return LEVELS.filter(l => l.world === wi); }
@@ -362,7 +366,8 @@
     trail: [], ghost: [], ghostNew: [], preview: [], previewEnd: null,
     cometX: 0, cometY: 0, sink: null, endT: 0, introT: 9, time: 0,
     shake: 0, flash: 0, flashRGB: '255,255,255', goalFlash: 0, lastEnd: null,
-    sightOn: false, sightEnd: 0, sightPts: [], sightRes: null, pickOrder: [], dustLine: null
+    sightOn: false, sightEnd: 0, sightPts: [], sightRes: null, pickOrder: [], dustLine: null,
+    demo: null, demoShot: false, pending: null, ghostUsed: false
   };
   const parts = [], pops = [], rings = [], EV = [];
   let dailyDef = null, dailyKey = null;
@@ -393,6 +398,7 @@
     G.world = P.build(def);
     colorize(G.world);
     G.attempts = 0; G.ghost = []; G.introT = 0; G.sightOn = false; G.sightUsed = false;
+    G.demo = null; G.demoShot = false; G.pending = null; G.ghostUsed = false;
     parts.length = 0; rings.length = 0;
     showScreen('play');
     resetShot();
@@ -492,13 +498,14 @@
 
   function resetShot() {
     G.clock = 0; P.setTime(G.world, 0);
-    G.phase = 'aim'; G.flight = null; G.drag = null; G.sink = null;
+    G.phase = 'aim'; G.flight = null; G.drag = null; G.sink = null; G.pending = null; G.demoShot = false;
     G.trail.length = 0; G.preview.length = 0; pops.length = 0; G.sightPts.length = 0; G.dustLine = null;
     G.cometX = G.def.tee[0]; G.cometY = G.def.tee[1];
     $('banner').hidden = true; $('win').hidden = true;
     updateHUD(); updateHint();
   }
   function abortShot() {
+    if (G.phase === 'fly' && G.demoShot) { G.ghost = G.ghostNew; demoDone(true); return; }
     if (G.phase === 'fly') {
       G.ghost = G.ghostNew; recordDaily('abort');
       if (G.mode === 'voyage') {   // bailing out mid-flight still costs the shot
@@ -510,10 +517,10 @@
     resetShot();
   }
 
-  function launch(ang, power) {
+  function launch(ang, power, demo) {
     const v = P.launchVel(ang, power);
     G.flight = new P.Flight(G.world, G.clock, v[0], v[1]);
-    G.phase = 'fly'; G.attempts++; G.minGoal = 1e9;
+    G.phase = 'fly'; G.demoShot = !!demo; if (!demo) G.attempts++; G.minGoal = 1e9;
     G.trail.length = 0; G.ghostNew = []; G.pickOrder = []; G.dustLine = null;
     if (G.sightOn) { G.sightOn = false; G.sightPts.length = 0; }   // Star Sight lasts for one shot
     AU.play('launch', power); buzz(12);
@@ -547,6 +554,7 @@
       return;
     }
     G.phase = 'fail'; G.endT = G.time;
+    if (G.demoShot) { demoDone(); return; }
     const close = G.minGoal < G.world.goal.r + 30;
     const list = f.end === 'zap' ? FAIL.zap : close ? FAIL.close : FAIL[f.end] || FAIL.lost;
     if (f.end === 'crash' || f.end === 'burn' || f.end === 'zap') {
@@ -569,6 +577,7 @@
   }
 
   function win() {
+    if (G.demoShot) { demoDone(); return; }
     G.phase = 'win';
     const f = G.flight, npk = G.world.picks.length;
     const got = [true, f.npick === npk, f.skim > 0];
@@ -585,12 +594,14 @@
       const id = G.def.id, prev = save.stars[id] | 0;
       if (n > prev) save.stars[id] = n;
       best = Math.max(prev, n);
+      if (id === 10 && !save.ghostGift) { save.ghostGift = true; if (save.ghost < GHOST_MAX) { save.ghost++; notes.push('+1 Ghost demo: it can show you a shot'); } }
       const after = totalStars();
       TRAILS.forEach(t => { if (!t.daily && t.con == null && t.need > before && t.need <= after) unlocked.push(t.name); });
-      if (n === 3 && prev < 3 && !G.sightUsed && save.sight < SIGHT_MAX) { save.sight++; notes.push('+1 Star Sight'); }   // no refund for a sighted course
+      if (n === 3 && prev < 3 && !G.sightUsed && !G.ghostUsed && save.sight < SIGHT_MAX) { save.sight++; notes.push('+1 Star Sight'); }   // no refund for a sighted course
       const wi = G.def.world;
       if (conDone(wi) && save.cons.indexOf(wi) < 0) {
         save.cons.push(wi); lit = wi;
+        if (save.ghost < GHOST_MAX) { save.ghost++; notes.push('+1 Ghost demo'); }
         const t = TRAILS.find(t => t.con === wi);
         if (t) unlocked.push(t.name);
       }
@@ -598,6 +609,7 @@
       const run = VY.run;
       if (run) {
         run.score++; run.stars += n;
+        if (run.score === 10 && save.ghost < GHOST_MAX) { save.ghost++; notes.push('+1 Ghost demo'); }
         if (n === 3) { run.perfect++; if (run.lives < 3) { run.lives++; notes.push('+1 life'); setTimeout(() => AU.play('life'), 900); } }
         if (run.prevBest > 0 && run.score === run.prevBest + 1) notes.push('New best voyage!');
       }
@@ -615,6 +627,33 @@
       if (unlocked.length) toast('New trail unlocked: ' + unlocked.join(', '));
       notes.forEach(t => toast(t));
     }, 1100);
+  }
+
+  // ---------------------------------------------------------------- Ghost demo: plays the winning shot, then guides yours
+  function demoSol() { return G.mode === 'level' && G.def ? SOL[G.def.id] || null : null; }
+  function useGhost() {
+    const sol = demoSol();
+    if (!sol || G.demo || !(G.phase === 'aim' || G.phase === 'fail')) return;
+    if (save.ghost <= 0) { toast('No Ghost demos left. Light up a constellation to earn one'); return; }
+    save.ghost--; save.ghostTip = true; persist();
+    G.ghostUsed = true;
+    G.demo = { sol, phase: 'watch', t: G.time, at: Math.max(sol[2], 300), path: [] };
+    if (G.sightOn) { G.sightOn = false; G.sightPts.length = 0; }
+    resetShot();
+    AU.play('ghost'); buzz([10, 30, 10]);
+  }
+  function demoDone(quiet) {
+    const dm = G.demo;
+    if (!dm) return;
+    dm.phase = 'guide'; G.demoShot = false;
+    if (quiet) { resetShot(); return; }
+    G.phase = 'fail'; G.endT = G.time;
+    $('banner-t').textContent = 'Your turn!';
+    $('banner-s').textContent = 'Put your comet on the Ghost · tap to start';
+    const b = $('banner');
+    b.hidden = false; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
+    $('hint').hidden = true;
+    updateHUD();
   }
 
   function recordDaily(outcome) {
@@ -749,6 +788,7 @@
   function onDown(e) {
     AU.init();
     if (G.screen !== 'play' || G.drag) return;
+    if (G.pending || (G.demo && G.demo.phase === 'watch' && G.phase === 'aim')) return;   // the Ghost is about to shoot
     if (e.button != null && e.button > 0) return;
     if (G.phase === 'fly' && G.flight && G.flight.n > 50) abortShot();          // tap mid-flight: instant retry
     else if (G.phase === 'fail' && G.time - G.endT > 0.2 && !(G.mode === 'voyage' && (!VY.run || VY.run.over))) resetShot();   // tap after a miss: retry
@@ -764,6 +804,14 @@
     const dx = d.x - d.sx, dy = d.y - d.sy, len = Math.hypot(dx, dy);
     d.power = Math.min(1, len / maxPull());
     if (len > 2) d.ang = Math.atan2(-dy, -dx);
+    const dm = G.demo;
+    if (dm && dm.phase === 'guide' && d.power >= K.MIN_POWER) {   // close to the Ghost: snap onto it
+      const ta = dm.sol[0] * P.DEG, da = Math.abs(Math.atan2(Math.sin(d.ang - ta), Math.cos(d.ang - ta))), dp = Math.abs(d.power - dm.sol[1]);
+      const snap = da < 5 * P.DEG && dp < 0.08;
+      if (snap) { d.ang = ta; d.power = dm.sol[1]; }
+      if (snap && !d.snap) { AU.play('tick', 1); buzz(8); }
+      d.snap = snap;
+    }
     const step = Math.floor(d.power * 10);
     if (step !== d.tick) { d.tick = step; if (d.power >= K.MIN_POWER) AU.play('tick', d.power); }
   }
@@ -772,7 +820,11 @@
     if (!d || e.pointerId !== d.id) return;
     onMove(e);
     G.drag = null;
-    if (G.phase === 'aim' && d.power >= K.MIN_POWER) launch(d.ang, d.power);
+    if (G.phase === 'aim' && d.power >= K.MIN_POWER) {
+      const dm = G.demo;
+      if (dm && dm.phase === 'guide' && d.snap && G.world.isMoving && G.clock < dm.sol[2]) { G.pending = { ang: d.ang, p: d.power, at: dm.sol[2] }; AU.play('tick', 0.5); }
+      else launch(d.ang, d.power);
+    }
   }
   function onCancel(e) { if (G.drag && e.pointerId === G.drag.id) G.drag = null; }
 
@@ -799,9 +851,15 @@
       if (gd < G.minGoal) G.minGoal = gd;
       if (f.n % 2 === 0) { G.trail.push(f.x, f.y); if (G.trail.length > TRAIL_PTS * 2) G.trail.splice(0, 2); }
       if (f.n % 4 === 0) G.ghostNew.push(f.x, f.y);
+      if (G.demoShot && f.n % 3 === 0) G.demo.path.push(f.x, f.y);
       for (let i = 0; i < EV.length; i++) handleEvent(EV[i]);
       if (f.end) endShot(f);
     } else {
+      if (G.phase === 'aim') {   // the Ghost lets go at its moment; a guided shot waits for it
+        const dm = G.demo;
+        if (dm && dm.phase === 'watch' && G.clock >= dm.at) { launch(dm.sol[0] * P.DEG, dm.sol[1], true); return; }
+        if (G.pending && G.clock >= G.pending.at) { const pd = G.pending; G.pending = null; launch(pd.ang, pd.p); return; }
+      }
       G.clock++;
       P.setTime(G.world, G.clock * K.DT);
     }
@@ -891,11 +949,14 @@
   }
 
   let last = 0;
+  let wasAiming = false;
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = last ? Math.min(0.05, Math.max(0, (now - last) / 1000)) : 0.016;
     last = now;
     G.time += dt;
+    const aiming = G.screen === 'play' && !!G.drag && G.drag.power >= K.MIN_POWER;   // hints fade while you aim, so nothing on the course is hidden
+    if (aiming !== wasAiming) { wasAiming = aiming; document.body.classList.toggle('aiming', aiming); }
     if (G.screen === 'play') updatePlay(dt); else updateMenu(dt);
     if (VY.job) vyPump(VY.waitFor != null ? 24 : 5);
     updateFx(dt);
@@ -1487,6 +1548,7 @@
     }
     drawTee(t, G.phase === 'aim' && !d);
     if (G.sightOn && G.phase === 'aim') drawSight(t);
+    if (G.demo) drawGhostGuide(t, d);
     if (G.dustLine) drawDustLine();
     if (G.phase === 'aim') {
       if (d && d.power >= K.MIN_POWER) {
@@ -1523,8 +1585,50 @@
       }
     }
     drawTrail(G.trail, trailById(save.trail));
-    if (G.phase === 'fly') drawComet(G.cometX, G.cometY, 1);
+    if (G.phase === 'fly') { if (G.demoShot) cx.globalAlpha = 0.7; drawComet(G.cometX, G.cometY, 1); cx.globalAlpha = 1; }
     else if (G.phase === 'sink') drawComet(G.cometX, G.cometY, Math.max(0.2, 1 - G.sink.t / 0.6));
+  }
+
+  // the Ghost: its winning path, where to pull (a ghost comet on the sling) and, on moving courses, when to let go
+  const GHC = '200,185,255', GHON = '150,255,170';
+  function drawGhostGuide(t, d) {
+    const dm = G.demo, s = dm.sol, ta = s[0] * P.DEG, ca = Math.cos(ta), sa = Math.sin(ta), time = G.time;
+    if (dm.path.length && G.phase !== 'fly') {
+      cx.fillStyle = `rgb(${GHC})`;
+      for (let i = 0; i < dm.path.length; i += 2) {
+        cx.globalAlpha = ((i / 2 + time * 14) % 6) < 3 ? 0.6 : 0.22;   // beads drift along the path
+        cx.beginPath(); cx.arc(dm.path[i], dm.path[i + 1], 1.9, 0, TAU); cx.fill();
+      }
+      cx.globalAlpha = 1;
+    }
+    if (G.phase !== 'aim') return;
+    let k = 1;
+    if (dm.phase === 'watch') k = clamp((time - dm.t - 0.3) / 0.9, 0, 1);   // the ghost hand pulls back
+    const p = s[1] * k * (2 - k), kx = t[0] - ca * p * 58, ky = t[1] - sa * p * 58;
+    const on = (d && d.snap) || G.pending, col = on ? GHON : GHC, pulse = 0.5 + 0.5 * Math.sin(time * 5);
+    cx.save();
+    cx.lineCap = 'round';
+    cx.strokeStyle = `rgba(${col},0.85)`; cx.lineWidth = 2; cx.setLineDash([4, 4]); cx.lineDashOffset = -time * 20;
+    for (const sg of [-1, 1]) { cx.beginPath(); cx.moveTo(t[0] - sa * 13 * sg, t[1] + ca * 13 * sg); cx.lineTo(kx, ky); cx.stroke(); }
+    cx.strokeStyle = `rgba(${GHC},0.45)`; cx.setLineDash([2, 7]);
+    cx.beginPath(); cx.moveTo(t[0] + ca * 22, t[1] + sa * 22); cx.lineTo(t[0] + ca * 96, t[1] + sa * 96); cx.stroke();
+    cx.setLineDash([]);
+    cx.fillStyle = `rgba(${col},${0.35 + 0.25 * pulse})`;
+    cx.beginPath(); cx.arc(kx, ky, 9, 0, TAU); cx.fill();
+    cx.strokeStyle = `rgba(${col},0.9)`; cx.lineWidth = 1.6;
+    cx.beginPath(); cx.arc(kx, ky, 13 + 3 * pulse, 0, TAU); cx.stroke();
+    if (dm.phase === 'watch') { cx.strokeStyle = 'rgba(255,255,255,0.85)'; cx.lineWidth = 2.2; cx.beginPath(); cx.arc(kx, ky, 19, 0, TAU); cx.stroke(); }
+    if (G.world.isMoving && dm.phase === 'guide') {
+      const u = G.clock / s[2], late = G.clock > s[2] + 12 && !G.pending;
+      cx.lineWidth = 4;
+      cx.strokeStyle = 'rgba(255,255,255,0.12)'; cx.beginPath(); cx.arc(t[0], t[1], 40, 0, TAU); cx.stroke();
+      cx.strokeStyle = late ? 'rgba(255,110,110,0.85)' : u >= 1 ? `rgba(${GHON},0.95)` : `rgba(${GHC},0.9)`;
+      cx.beginPath(); cx.arc(t[0], t[1], 40, -Math.PI / 2, -Math.PI / 2 + Math.min(1, u) * TAU); cx.stroke();
+      cx.font = '600 13px Fredoka, ui-rounded, system-ui, sans-serif'; cx.textAlign = 'center'; cx.textBaseline = 'middle';
+      cx.fillStyle = late ? 'rgba(255,160,160,0.95)' : `rgba(${GHC},0.95)`;
+      if (late || G.pending) cx.fillText(late ? 'Too late: tap retry' : 'Wait for it\u2026', t[0], t[1] - 54);
+    }
+    cx.restore();
   }
 
   function drawSight(t) {
@@ -1812,7 +1916,7 @@
       const run = VY.run || VY.lastRun, L = run ? Math.max(0, run.lives) : 0;
       $('hud-sub').innerHTML = '<span class="lives">' + '\u2665'.repeat(L) + '\u2661'.repeat(3 - L) + '</span>  \u00b7  ' +
         (npk ? '\u2726 ' + got + '/' + npk + '  \u00b7  ' : '') + (run ? run.stars : 0) + ' \u2605';
-      $('b-sight').hidden = true;
+      $('b-sight').hidden = true; $('b-ghost').hidden = true;
       return;
     }
     const d = save.daily;
@@ -1830,6 +1934,15 @@
       sb.classList.toggle('empty', save.sight <= 0);
       sb.setAttribute('aria-label', 'Star Sight, ' + save.sight + ' left');
     }
+    // the Ghost demo appears after five misses
+    const gb = $('b-ghost'), gshow = G.mode === 'level' && !G.demo && !!demoSol() && (G.phase === 'aim' || G.phase === 'fail') && G.attempts >= 5;
+    gb.hidden = !gshow;
+    if (gshow) {
+      $('ghost-n').textContent = save.ghost;
+      gb.classList.toggle('ready', save.ghost > 0);
+      gb.classList.toggle('empty', save.ghost <= 0);
+      gb.setAttribute('aria-label', 'Ghost demo, ' + save.ghost + ' left');
+    }
   }
   function updateHint() {
     const h = $('hint');
@@ -1841,7 +1954,11 @@
       else if (G.attempts === 1 && G.mode === 'daily') text = 'Your last path stays faint. Adjust and fire';
       if (G.sightOn) text = 'Star Sight is on: drag to see the whole path';
       else if (G.mode === 'level' && G.attempts >= 3 && !save.sightTip && save.sight > 0) text = 'Stuck? Tap the eye for Star Sight';
-    } else if (G.phase === 'fly' && G.attempts <= 2 && G.mode === 'level' && G.idx < 2) text = 'Tap to retry at any time';
+      if (G.demo && G.demo.phase === 'watch') text = 'Ghost demo: watch the winning shot';
+      else if (G.demo && G.demo.phase === 'guide') text = G.world.isMoving ? 'Put your comet on the Ghost. Let go before the ring fills' : 'Drag until your comet sits on the Ghost';
+      else if (G.mode === 'level' && G.attempts >= 5 && !save.ghostTip && save.ghost > 0 && demoSol()) text = 'Really stuck? The Ghost can show you the shot';
+    } else if (G.phase === 'fly' && G.demoShot) text = 'Ghost demo: watch the winning shot';
+    else if (G.phase === 'fly' && G.attempts <= 2 && G.mode === 'level' && G.idx < 2) text = 'Tap to retry at any time';
     h.textContent = text;
     h.hidden = !text;
   }
@@ -1895,6 +2012,7 @@
   }
   function showToast() {
     const t = $('toast');
+    document.body.classList.toggle('toasting', toastQ.length > 0);   // the hint steps aside while a toast shows
     if (!toastQ.length) { t.hidden = true; return; }
     t.textContent = toastQ[0]; t.hidden = false;
     t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
@@ -1915,6 +2033,7 @@
   click('b-menu', backFromPlay);
   click('b-retry', abortShot);
   $('b-sight').addEventListener('click', () => { AU.init(); useSight(); });
+  $('b-ghost').addEventListener('click', () => { AU.init(); useGhost(); });
   click('d-play', playDaily);
   click('b-voyage', () => showScreen('voyage'));
   click('v-play', () => { if (!$('v-play').disabled) vyStart(); });
@@ -1972,5 +2091,5 @@
     for (let t = 0; t < sec; t += 1 / 60) { G.time += 1 / 60; if (G.screen === 'play') updatePlay(1 / 60); if (VY.job) vyPump(20); updateFx(1 / 60); }
     render();
   }
-  window.OrbitGolf = { G, VY, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, showScreen, vyStart, vyPump };
+  window.OrbitGolf = { G, VY, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, useGhost, SOL, showScreen, vyStart, vyPump };
 })();
