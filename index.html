@@ -191,6 +191,56 @@ body.aiming #hint{transition:opacity .15s}
 .sc td.a span{background:#ffd84d;color:#2a1300;border-radius:50%;font-weight:700}
 .sc td.o span{border-color:#ff9a6a}
 #hud-sub .lives{color:#ff7aa8;letter-spacing:1px}
+/* more modes */
+#s-modes,#s-rush,#s-pp,#s-bounty,#s-tour{background:rgba(6,6,22,.88)}
+.btn.voy.more{min-height:50px;border-color:rgba(255,200,90,.6);background:linear-gradient(90deg,rgba(255,120,60,.2),rgba(255,90,200,.16),rgba(90,170,255,.18));box-shadow:0 0 18px rgba(255,150,90,.16)}
+.btn.voy.more .vy-t{font-size:18px}
+.new{display:inline-block;vertical-align:2px;margin-left:6px;padding:1px 6px;border-radius:7px;background:var(--pk);color:#2a0012;font-size:11px;font-style:normal;font-weight:700;letter-spacing:.5px}
+@media (max-height:700px){.logo{margin-top:3vh}.tag{margin-top:8px}.menu{gap:10px}.big{height:58px}.btn.voy{min-height:52px}.btn.voy.more{min-height:46px}.row .btn{min-height:46px}}
+.mode{width:100%;text-align:left;display:flex;flex-direction:column;gap:3px;padding:16px 18px;margin:0 0 12px;border-radius:22px;border:1.5px solid var(--line);background:var(--panel)}
+.mode b{font-size:22px}
+.mode span{color:var(--dim);font-size:15px;line-height:1.35}
+.mode small{color:#ffd98f;font-size:14px;font-weight:600;min-height:18px}
+.mode:active{transform:translateY(2px)}
+.mode.rush{border-color:rgba(255,170,80,.6);background:linear-gradient(120deg,rgba(255,130,50,.22),rgba(20,16,50,.9) 65%)}
+.mode.pp{border-color:rgba(120,240,150,.55);background:linear-gradient(120deg,rgba(60,200,120,.2),rgba(20,16,50,.9) 65%)}
+.mode.bty{border-color:rgba(200,160,255,.6);background:linear-gradient(120deg,rgba(160,110,255,.24),rgba(20,16,50,.9) 65%)}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.seg button{height:44px;border-radius:14px;border:1.5px solid var(--line);background:rgba(24,22,64,.85);font-size:18px;font-weight:700}
+.seg button.on{border-color:var(--cy);background:rgba(125,249,255,.16);box-shadow:0 0 12px rgba(125,249,255,.25)}
+.pname{width:100%;height:44px;margin-top:8px;padding:0 12px;border-radius:12px;border:1.5px solid var(--line);background:rgba(0,0,0,.3);color:var(--ink);font:inherit;font-size:17px;user-select:text;-webkit-user-select:text;touch-action:manipulation}
+.pname:focus{outline:none;border-color:var(--cy)}
+.lbl{width:100%;margin:2px 0 8px;color:var(--dim);font-size:15px}
+#pp-cups{display:flex;flex-direction:column;gap:10px;width:100%}
+.sc th.nm{max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc tr.win th{color:#ffd84d}
+#pp-pass{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:rgba(5,4,20,.72);backdrop-filter:blur(4px);z-index:25}
+#pp-pass .card{max-width:360px;text-align:center;animation:up .3s cubic-bezier(.2,1.3,.4,1)}
+#pp-pass h3{font-size:30px;margin:6px 0}
+#pp-pass .big{width:100%;margin-top:16px}
+#pp-stand{font-size:15px}
+#b-skip{position:fixed;right:12px;top:calc(env(safe-area-inset-top) + 68px);color:#ffd0a0}
+#b-skip small{position:absolute;bottom:-17px;left:0;right:0;text-align:center;font-size:11px;color:var(--dim);text-shadow:0 1px 3px #000}
+#hud-sub .low{color:#ff7a7a;font-weight:700}
+#bbar{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top) + 64px);display:flex;justify-content:center;gap:6px;padding:0 64px;pointer-events:none;transition:opacity .15s;flex-wrap:wrap}
+body.aiming #bbar{opacity:.2}
+body.bty #hint,body.bty #toast{top:calc(env(safe-area-inset-top) + 100px)}
+#p-sub{white-space:pre-line}
+.chip{pointer-events:auto;color:var(--ink);font-family:inherit;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 9px;border-radius:14px;background:rgba(12,10,36,.8);border:1.5px solid rgba(200,170,255,.45);font-size:13px;font-weight:600;white-space:nowrap}
+.chip.done{background:rgba(255,200,80,.92);border-color:#ffe39a;color:#2a1300}
+.bgal{width:100%;margin:12px 0 4px}
+.bgal h3{margin:0 0 8px;font-size:17px;display:flex;justify-content:space-between;gap:8px}
+.bgal h3 span{color:var(--dim);font-weight:500;white-space:nowrap}
+.bgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.bt{aspect-ratio:1;border-radius:14px;background:rgba(24,22,64,.85);border:1.5px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:17px;font-weight:700}
+.bt.full{border-color:rgba(255,205,120,.8);background:rgba(60,40,90,.9);box-shadow:0 0 10px rgba(255,190,90,.25)}
+.bt:disabled{opacity:.4}
+.bt svg{width:16px;height:16px;opacity:.7}
+.bp{display:flex;gap:3px}
+.bp i{width:7px;height:7px;border-radius:50%;background:rgba(255,255,255,.18)}
+.bp i.on{background:#ffd84d;box-shadow:0 0 5px rgba(255,216,77,.8)}
+#bt-next{width:100%;margin-bottom:4px}
+#bt-next small{display:block}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -202,6 +252,7 @@ body.aiming #hint{transition:opacity .15s}
   <div id="hud-mid"><div id="hud-title"></div><div id="hud-sub"></div></div>
   <button id="b-sight" class="icon" aria-label="Star Sight" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><path d="M12 8.6l1 2.2 2.4.3-1.8 1.6.5 2.4L12 13.9l-2.1 1.2.5-2.4-1.8-1.6 2.4-.3z" fill="currentColor" stroke-width="1"/></svg><span class="badge" id="sight-n">3</span></button>
   <button id="b-ghost" class="icon" aria-label="Ghost demo" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10a7 7 0 0 1 14 0v10l-2.3-1.6L14.4 20 12 18.4 9.6 20l-2.3-1.6z"/><circle cx="9.5" cy="10.5" r="1.1" fill="currentColor"/><circle cx="14.5" cy="10.5" r="1.1" fill="currentColor"/></svg><span class="badge" id="ghost-n">0</span></button>
+  <button id="b-skip" class="icon" aria-label="Skip course, costs 10 seconds" hidden><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 5.5v13l9-6.5zM12 5.5v13l9-6.5z"/></svg><small>&minus;10s</small></button>
   <button id="b-lab" class="icon" aria-label="Fling" hidden></button>
   <button id="b-retry" class="icon" aria-label="Retry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
 </div>
@@ -236,6 +287,7 @@ body.aiming #hint{transition:opacity .15s}
         <button id="b-tour" class="btn voy tour"><span class="vy-t">Tour</span><small id="b-tour-sub">Nine holes against par</small></button>
         <button id="b-lab-open" class="btn voy lab"><span class="vy-t">Space Lab</span><small>Build, then fling</small></button>
       </div>
+      <button id="b-modes" class="btn voy more"><span class="vy-t">More modes<i class="new">NEW</i></span><small id="b-modes-sub">Comet Rush &middot; Pass &amp; Play &middot; Bounties</small></button>
       <div class="row">
         <button id="b-levels" class="btn">Courses</button>
         <button id="b-daily" class="btn gold">Daily</button>
@@ -322,6 +374,81 @@ body.aiming #hint{transition:opacity .15s}
     </div>
   </div>
 </section>
+<section id="s-modes" class="screen" hidden>
+  <div class="wrap">
+    <div class="top">
+      <button class="icon b-back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>More modes</h2>
+    </div>
+    <button id="m-rush" class="mode rush"><b>Comet Rush</b><span>Three minutes on the clock. Hole as many as you can; first-try holes build a combo.</span><small id="m-rush-sub"></small></button>
+    <button id="m-pp" class="mode pp"><b>Pass &amp; Play</b><span>2 to 4 players on one phone. Take turns on each hole; fewest shots wins.</span><small id="m-pp-sub"></small></button>
+    <button id="m-bounty" class="mode bty"><b>Bounties</b><span>Three trick-shot badges hide on every course. Can you collect them all?</span><small id="m-bounty-sub"></small></button>
+  </div>
+</section>
+<section id="s-rush" class="screen" hidden>
+  <div class="wrap">
+    <div class="top">
+      <button class="icon b-back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>Comet Rush</h2>
+      <span class="pill">Best <span id="r-best">0</span></span>
+    </div>
+    <div class="card" id="r-over" hidden>
+      <p>Time!</p>
+      <h3 id="r-score"></h3>
+      <p id="r-detail"></p>
+      <div class="shots" id="r-log"></div>
+    </div>
+    <div class="card">
+      <h3>Beat the clock</h3>
+      <p>Three minutes. Courses start easy and get harder. Each hole scores 100+ points, +50 for every extra star, and first-try holes in a row build a combo. A miss costs 5 seconds, a skip 10.</p>
+    </div>
+    <div class="menu" style="margin-top:0">
+      <button id="r-play" class="big">Start a rush</button>
+      <button id="r-resume" class="btn" hidden></button>
+      <button id="r-copy" class="btn gold" hidden>Copy result</button>
+      <textarea id="r-box" class="copybox" rows="3" readonly hidden></textarea>
+      <p id="r-copymsg" style="margin:0;color:var(--dim);text-align:center" hidden></p>
+    </div>
+  </div>
+</section>
+<section id="s-pp" class="screen" hidden>
+  <div class="wrap">
+    <div class="top">
+      <button class="icon b-back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>Pass &amp; Play</h2>
+    </div>
+    <div class="card" id="pp-over" hidden>
+      <p id="pp-cup"></p>
+      <h3 id="pp-win"></h3>
+      <p id="pp-detail"></p>
+      <div id="pp-card"></div>
+      <button id="pp-again" class="btn gold" style="width:100%;margin-top:12px">Rematch</button>
+    </div>
+    <button id="pp-resume" class="big" style="width:100%;margin-bottom:12px" hidden></button>
+    <div class="card">
+      <h3>Who's playing?</h3>
+      <div class="seg" id="pp-n"><button data-n="2">2</button><button data-n="3">3</button><button data-n="4">4</button></div>
+      <div id="pp-names"></div>
+    </div>
+    <p class="lbl">Pick nine holes to start</p>
+    <div id="pp-cups"></div>
+  </div>
+</section>
+<section id="s-bounty" class="screen" hidden>
+  <div class="wrap">
+    <div class="top">
+      <button class="icon b-back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <h2>Bounties</h2>
+      <span class="pill">&#127941; <span id="bt-total"></span></span>
+    </div>
+    <div class="card">
+      <h3>Trick-shot badges</h3>
+      <p>Every course hides three bounties: special ways to hole it, like a double skim, a slam dunk or a shot under two seconds. Pull one off and the badge is yours for good.</p>
+    </div>
+    <button id="bt-next" class="big">Next bounty<small id="bt-next-sub"></small></button>
+    <div id="bt-list" style="width:100%"></div>
+  </div>
+</section>
 <section id="s-daily" class="screen" hidden>
   <div class="wrap">
     <div class="top">
@@ -361,6 +488,9 @@ body.aiming #hint{transition:opacity .15s}
   </div>
 </div>
 
+<canvas id="confetti" aria-hidden="true" style="pointer-events:none;z-index:30"></canvas>
+<div id="bbar" hidden></div>
+<div id="pp-pass" hidden><div class="card"><p id="pp-hole"></p><h3 id="pp-to"></h3><p id="pp-stand"></p><button id="pp-go" class="big">Ready</button><button id="pp-leave" class="btn" style="width:100%;margin-top:10px">Pause the round</button></div></div>
 <div id="toast" hidden></div>
 <div id="loading">Loading</div>
 <div id="vy-wait" hidden><b>Charting a new course</b><span>Voyage</span></div>

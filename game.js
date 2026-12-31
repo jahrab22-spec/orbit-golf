@@ -47,6 +47,10 @@
   if (!save.tour || typeof save.tour !== 'object') save.tour = { best: {}, rounds: 0, ghostCups: [] };
   if (!save.tour.best || typeof save.tour.best !== 'object') save.tour.best = {};
   if (!Array.isArray(save.tour.ghostCups)) save.tour.ghostCups = [];
+  if (!save.rush || typeof save.rush !== 'object') save.rush = { best: 0, bestHoles: 0, runs: 0 };
+  if (!save.pp || typeof save.pp !== 'object') save.pp = { n: 2, names: [], rounds: 0 };
+  if (!Array.isArray(save.pp.names)) save.pp.names = [];
+  if (!save.badges || typeof save.badges !== 'object') save.badges = {};
   function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) { /* ignore */ } }
   function totalStars() { let n = 0; for (const k in save.stars) n += save.stars[k] | 0; return n; }
   function galaxyLevels(wi) { return LEVELS.filter(l => l.world === wi); }
@@ -434,19 +438,19 @@
     return d <= -3 ? 'Albatross!' : d === -2 ? 'Eagle!' : d === -1 ? 'Birdie!' : d === 0 ? 'Par' : d === 1 ? 'Bogey' : d === 2 ? 'Double bogey' : fmtPar(d);
   }
   function tourTotal(run) { let d = 0; run.cards.forEach((v, i) => { d += v - run.pars[i]; }); return d; }
+  function wildIds() {   // three easy, three middling and three hard holes, new every round
+    const pool = LEVELS.map(l => l.id).filter(id => SOL[id] && SOL[id][7] >= 0.0002).sort((a, b) => SOL[b][7] - SOL[a][7]);
+    const third = Math.floor(pool.length / 3), ids = [];
+    for (let b = 0; b < 3; b++) {
+      const band = pool.slice(b * third, b === 2 ? pool.length : (b + 1) * third), got = [];
+      while (got.length < 3) { const id = band[Math.floor(Math.random() * band.length)]; if (got.indexOf(id) < 0) got.push(id); }
+      ids.push(...got.sort((x, y) => SOL[y][7] - SOL[x][7]));
+    }
+    return ids;
+  }
   function tourStart(ci) {
     let ids, name;
-    if (ci === 'wild') {   // three easy, three middling and three hard holes, new every round
-      const pool = LEVELS.map(l => l.id).filter(id => SOL[id] && SOL[id][7] >= 0.0002).sort((a, b) => SOL[b][7] - SOL[a][7]);
-      const third = Math.floor(pool.length / 3);
-      ids = [];
-      for (let b = 0; b < 3; b++) {
-        const band = pool.slice(b * third, b === 2 ? pool.length : (b + 1) * third), got = [];
-        while (got.length < 3) { const id = band[Math.floor(Math.random() * band.length)]; if (got.indexOf(id) < 0) got.push(id); }
-        ids.push(...got.sort((x, y) => SOL[y][7] - SOL[x][7]));
-      }
-      name = 'Wild Tour';
-    } else { ids = TOURS[ci].ids.slice(); name = TOURS[ci].name; }
+    if (ci === 'wild') { ids = wildIds(); name = 'Wild Tour'; } else { ids = TOURS[ci].ids.slice(); name = TOURS[ci].name; }
     TR.run = { ci, name, ids, pars: ids.map(parOf), cards: [], h: 0, att: 0, over: false };
     TR.last = null;
     tourHole(0);
@@ -774,6 +778,380 @@
       (run.perfect ? ' \u00b7 ' + run.perfect + ' perfect' : '') + '\nBest ' + (save.voyage.best | 0);
   }
 
+  // ---------------------------------------------------------------- shared helpers for the newer modes
+  function copyText(text, box, msg, okMsg) {
+    const fallback = () => {
+      const b = $(box);
+      b.value = text; b.hidden = false;
+      if (msg) { $(msg).textContent = 'Copying is blocked here. Select the text above and copy it.'; $(msg).hidden = false; }
+      try { b.focus(); b.select(); } catch (e) { /* ignore */ }
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast(okMsg), fallback);
+      else fallback();
+    } catch (e) { fallback(); }
+  }
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmtClock = s => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const fmtNum = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  // courses from easiest to hardest, by the share of random shots that hole (solutions.js)
+  function easyOrder() { return LEVELS.map(l => l.id).filter(id => SOL[id] && SOL[id][7] > 0).sort((a, b) => SOL[b][7] - SOL[a][7]); }
+
+  // ---------------------------------------------------------------- comet rush: three minutes, as many holes as you can
+  const RUSH_SEC = 180, RUSH_MISS = 5, RUSH_SKIP = 10;
+  const RU = { run: null, last: null };
+  function rushStart() {
+    RU.run = { pool: easyOrder(), used: [], left: RUSH_SEC, score: 0, holes: 0, skips: 0, misses: 0, combo: 0, bestCombo: 0, stars: 0,
+      h: 0, cur: -1, att: 0, done: false, over: false, log: [], nextAt: 0, sec: -1, prevBest: save.rush.best | 0 };
+    RU.last = null;
+    save.rush.runs = (save.rush.runs | 0) + 1; persist();
+    rushNext();
+    toast('Comet Rush: 3:00 on the clock!');
+  }
+  const rushTier = run => Math.min(4, Math.floor(run.holes / 3));   // three holes per step up, five steps from easy to hard
+  function rushNext() {
+    const run = RU.run;
+    if (!run) return;
+    const n = run.pool.length, tier = rushTier(run), free = id => run.used.indexOf(id) < 0;
+    let band = run.pool.slice(Math.floor(tier * n / 5), Math.floor((tier + 1) * n / 5)).filter(free);
+    if (!band.length) band = run.pool.filter(free);
+    if (!band.length) { run.used = []; band = run.pool.slice(); }
+    const id = band[Math.floor(Math.random() * band.length)];
+    run.used.push(id); run.cur = id; run.h++; run.done = false; run.nextAt = 0; run.att = 0;
+    loadCourse(LEVELS[id - 1], 'rush', id - 1);
+  }
+  function rushResume() {
+    const run = RU.run;
+    if (!run) return;
+    if (run.done || run.cur < 0) { if (run.left <= 0) { rushOver(); return; } rushNext(); return; }
+    loadCourse(LEVELS[run.cur - 1], 'rush', run.cur - 1);
+    G.attempts = run.att | 0; updateHUD();
+  }
+  function rushTick(dt) {   // from updatePlay, so the clock stops while paused or away
+    const run = RU.run;
+    if (!run || run.over || G.mode !== 'rush') return;
+    if (run.done) { if (run.nextAt && G.time >= run.nextAt) { if (run.left <= 0) rushOver(); else rushNext(); } return; }
+    if (G.phase === 'sink' || G.phase === 'win') return;
+    if (run.left > 0) {
+      run.left = Math.max(0, run.left - dt);
+      const s = Math.ceil(run.left);
+      if (s !== run.sec) { run.sec = s; updateHUD(); if (s <= 10 && s > 0) AU.play('tick', 1); }
+    }
+    // a comet in the air when time runs out still counts
+    if (run.left <= 0 && (G.phase === 'aim' || (G.phase === 'fail' && G.time - G.endT > 1.2))) rushOver();
+  }
+  function rushPenalty(sec) {
+    const run = RU.run;
+    run.left = Math.max(0, run.left - sec); run.combo = 0; run.sec = -1;
+    pop('\u2212' + sec + ' s', clamp(G.cometX, 40, 320), clamp(G.cometY - 22, 100, 600), '#ff8a8a');
+    updateHUD();
+  }
+  function rushMiss() { const run = RU.run; if (!run || run.over || run.done) return; run.misses++; rushPenalty(RUSH_MISS); }
+  function rushSkip() {
+    const run = RU.run;
+    if (!run || run.over || run.done || G.screen !== 'play' || G.mode !== 'rush' || G.phase === 'fly' || G.phase === 'sink' || G.phase === 'win') return;
+    run.skips++; run.log.push('skip'); rushPenalty(RUSH_SKIP);
+    AU.play('worm'); buzz(10);
+    toast('Skipped \u00b7 \u2212' + RUSH_SKIP + ' s');
+    if (run.left <= 0) rushOver(); else rushNext();
+  }
+  function rushWin(n) {   // n = stars on this shot
+    const run = RU.run;
+    const tier = rushTier(run), first = G.attempts === 1;
+    run.combo = first ? run.combo + 1 : 0; run.bestCombo = Math.max(run.bestCombo, run.combo);
+    const base = 100 + tier * 25, sb = (n - 1) * 50, cb = run.combo > 1 ? (run.combo - 1) * 50 : 0, pts = base + sb + cb;
+    run.score += pts; run.holes++; run.stars += n; run.log.push(n); run.done = true; run.nextAt = G.time + 1.6;
+    return { pts, sb, cb };
+  }
+  function rushOver() {
+    const run = RU.run;
+    if (!run) return;
+    run.over = true;
+    const r = save.rush;
+    run.best = run.score > (r.best | 0);
+    r.best = Math.max(r.best | 0, run.score); r.bestHoles = Math.max(r.bestHoles | 0, run.holes);
+    persist();
+    RU.last = run; RU.run = null;
+    toastQ.length = 0; showToast();
+    AU.play(run.best && run.score > 0 ? 'constellation' : 'gameover'); buzz([30, 60, 30]);
+    showScreen('rush');
+    if (run.best && run.score > 0) { confettiBurst(); setTimeout(() => toast('New best rush: ' + fmtNum(run.score) + ' points!'), 400); }
+  }
+  function rushText(run) {
+    const em = v => v === 'skip' ? '\u23E9' : v === 3 ? '\u2B50' : v === 2 ? '\uD83D\uDFE1' : '\u26F3';
+    let s = run.log.map(em);
+    if (s.length > 24) s = s.slice(0, 24).concat('\u2026');
+    return 'Orbit Golf Comet Rush \u2604\uFE0F\n' + fmtNum(run.score) + ' pts \u00b7 ' + run.holes + (run.holes === 1 ? ' hole' : ' holes') +
+      (run.bestCombo > 1 ? ' \u00b7 combo \u00d7' + run.bestCombo : '') + '\n' + s.join('') + '\nBest ' + fmtNum(save.rush.best | 0);
+  }
+  function buildRush() {
+    const last = RU.last, run = RU.run;
+    $('r-best').textContent = fmtNum(save.rush.best | 0);
+    $('r-over').hidden = !last;
+    if (last) {
+      $('r-score').textContent = fmtNum(last.score) + ' points' + (last.best && last.score ? ' \u00b7 new best!' : '');
+      $('r-detail').textContent = last.holes + (last.holes === 1 ? ' hole' : ' holes') + ', ' + last.stars + ' \u2605' + (last.bestCombo > 1 ? ', best combo \u00d7' + last.bestCombo : '') +
+        (last.skips ? ', ' + last.skips + (last.skips === 1 ? ' skip' : ' skips') : '') + '.';
+      $('r-log').textContent = rushText(last).split('\n')[2];
+    }
+    $('r-play').textContent = run ? 'New rush' : last ? 'Rush again' : 'Start a rush';
+    $('r-resume').hidden = !run;
+    if (run) $('r-resume').textContent = 'Continue: ' + fmtClock(run.left) + ' left \u00b7 ' + fmtNum(run.score) + ' pts';
+    $('r-copy').hidden = !last; $('r-box').hidden = true; $('r-copymsg').hidden = true;
+  }
+
+  // ---------------------------------------------------------------- pass & play: 2-4 players share one phone
+  const PP = { run: null, last: null };
+  function ppNames() {
+    const n = clamp(save.pp.n | 0, 2, 4), out = [];
+    for (let i = 0; i < n; i++) out.push(String(save.pp.names[i] || '').trim().slice(0, 12) || 'Player ' + (i + 1));
+    return out;
+  }
+  function ppReadInputs() {
+    document.querySelectorAll('#pp-names .pname').forEach((el, i) => { save.pp.names[i] = el.value.slice(0, 12); });
+  }
+  function ppStart(ci) {
+    if (G.screen === 'pp') ppReadInputs();
+    persist();
+    const names = PP.last && ci === 'again' ? PP.last.players.map(p => p.name) : ppNames();
+    if (ci === 'again') ci = PP.last ? PP.last.ci : 'wild';
+    const ids = ci === 'wild' ? wildIds() : TOURS[ci].ids.slice();
+    PP.run = { ci, name: ci === 'wild' ? 'Wild nine' : TOURS[ci].name, ids, pars: ids.map(parOf), players: names.map(name => ({ name, cards: [] })),
+      h: 0, order: names.map((_, i) => i), turn: 0, att: 0, over: false };
+    PP.last = null;
+    ppTurn();
+  }
+  const ppCur = () => PP.run.players[PP.run.order[PP.run.turn]];
+  const ppMax = () => PP.run.pars[PP.run.h] + 3;   // shots allowed on a hole; run out and you score par + 4
+  function ppTot(p, run) { let d = 0; p.cards.forEach((v, i) => { if (v != null) d += v - run.pars[i]; }); return d; }
+  function ppTurn(resume) {
+    const run = PP.run;
+    if (!run) return;
+    if (!resume) { run.att = 0; run.over = false; }
+    loadCourse(LEVELS[run.ids[run.h] - 1], 'pp', run.ids[run.h] - 1);
+    if (resume) { G.attempts = run.att | 0; updateHUD(); }
+    const p = ppCur();
+    $('pp-hole').textContent = 'Hole ' + (run.h + 1) + ' of ' + run.ids.length + ' \u00b7 par ' + run.pars[run.h];
+    $('pp-to').textContent = (resume ? 'Back to ' : 'Pass to ') + p.name;
+    $('pp-stand').textContent = run.h || run.turn ? run.players.map(q => q.name + ' ' + fmtPar(ppTot(q, run))).join('  \u00b7  ') : G.def.name + ': fewest shots wins';
+    $('pp-go').textContent = p.name.length <= 11 ? p.name + ', tee off!' : 'Tee off!';
+    $('pp-pass').hidden = false; G.paused = true; G.drag = null;
+    AU.play('ui');
+  }
+  function ppGo() {
+    $('pp-pass').hidden = true; G.paused = false;
+    if (G.screen === 'play' && G.mode === 'pp' && G.phase !== 'aim') resetShot();
+    G.introT = 0;
+  }
+  function ppOut() { const run = PP.run; ppCur().cards[run.h] = ppMax() + 1; run.over = true; }
+  function ppAdvance() {
+    const run = PP.run;
+    if (!run) { showScreen('pp'); return; }
+    run.turn++;
+    if (run.turn >= run.players.length) {
+      run.turn = 0; run.h++;
+      run.order.push(run.order.shift());   // a different player tees off first on each hole
+      if (run.h >= run.ids.length) { ppEnd(); return; }
+    }
+    ppTurn();
+  }
+  function ppNextLabel() {
+    const run = PP.run;
+    if (!run) return 'Results';
+    if (run.turn + 1 < run.players.length) { const nm = run.players[run.order[run.turn + 1]].name; return nm.length <= 9 ? 'Pass to ' + nm : 'Next player'; }
+    return run.h + 1 < run.ids.length ? 'Next hole' : 'Results';
+  }
+  function ppEnd() {
+    const run = PP.run;
+    run.par = run.pars.reduce((a, b) => a + b, 0);
+    run.players.forEach(p => { p.total = p.cards.reduce((a, b) => a + (b | 0), 0); });
+    const low = Math.min(...run.players.map(p => p.total));
+    run.winners = run.players.filter(p => p.total === low).map(p => p.name);
+    save.pp.rounds = (save.pp.rounds | 0) + 1; persist();
+    PP.last = run; PP.run = null;
+    toastQ.length = 0; showToast();
+    AU.play('constellation'); buzz([20, 40, 20, 40, 60]);
+    showScreen('pp');
+    confettiBurst();
+  }
+  function ppCard(run) {
+    let h = '<tr><th>Hole</th>', p = '<tr><th>Par</th>';
+    run.ids.forEach((id, i) => { h += '<td>' + (i + 1) + '</td>'; p += '<td>' + run.pars[i] + '</td>'; });
+    const rows = run.players.map(pl => {
+      let y = '<tr' + (run.winners.indexOf(pl.name) >= 0 ? ' class="win"' : '') + '><th class="nm">' + esc(pl.name) + '</th>';
+      run.ids.forEach((id, i) => {
+        const v = pl.cards[i], par = run.pars[i], c = v == null ? '' : v === 1 ? 'a' : v < par ? 'u' : v > par ? 'o' : '';
+        y += '<td class="' + c + '"><span>' + (v == null ? '\u2013' : v) + '</span></td>';
+      });
+      return y + '<td><b>' + pl.total + '</b></td></tr>';
+    }).join('');
+    return '<table class="sc">' + h + '<td>Tot</td></tr>' + p + '<td>' + run.par + '</td></tr>' + rows + '</table>';
+  }
+  function buildPP() {
+    const last = PP.last, run = PP.run;
+    $('pp-over').hidden = !last;
+    if (last) {
+      const w = last.winners;
+      $('pp-cup').textContent = last.name + ' \u00b7 par ' + last.par;
+      $('pp-win').textContent = '\uD83C\uDFC6 ' + (w.length === 1 ? w[0] + ' wins!' : 'A tie: ' + w.join(' & ') + '!');
+      const top = last.players.find(p => p.name === w[0]);
+      $('pp-detail').textContent = top.total + ' shots, ' + fmtPar(top.total - last.par);
+      $('pp-card').innerHTML = ppCard(last);
+    }
+    $('pp-resume').hidden = !run;
+    if (run) $('pp-resume').textContent = 'Continue: hole ' + (run.h + 1) + ', ' + ppCur().name;
+    const n = clamp(save.pp.n | 0, 2, 4);
+    document.querySelectorAll('#pp-n button').forEach(b => b.classList.toggle('on', +b.dataset.n === n));
+    let names = '';
+    for (let i = 0; i < n; i++) names += '<input class="pname" maxlength="12" autocomplete="off" enterkeyhint="done" aria-label="Player ' + (i + 1) + ' name" placeholder="Player ' + (i + 1) + '" value="' + esc(save.pp.names[i] || '') + '">';
+    $('pp-names').innerHTML = names;
+    const cup = (key, label, sub) => '<button class="btn cup" data-c="' + key + '"><span><b>' + label + '</b><small>' + sub + '</small></span><span class="cb">\u25B6</span></button>';
+    $('pp-cups').innerHTML = TOURS.map((t, i) => cup('c' + i, t.name, t.sub + ' \u00b7 par ' + t.par)).join('') + cup('wild', 'Wild nine', 'Nine random holes, easy to hard');
+  }
+
+  // ---------------------------------------------------------------- bounties: three trick-shot badges per course
+  // per course: [type, param, witness deg, witness power, witness release tick], found by a sweep of every course (each one holes)
+  const BOUNTIES = /*BOUNTY-DATA*/{"1":[["nodust",0,259,0.3,0],["long",2.1,259.5,0.3,0],["hard",0,266,0.95,0]],"2":[["long",2.4,206,0.3,0],["hard",0,279.5,0.95,0],["dunk",0,350.8,0.26,0]],"3":[["long",2.3,193,0.3,0],["hard",0,252.5,0.95,0],["perfect",0,253.45,0.982,0]],"4":[["long",2.1,197.6,0.26,0],["dunk",0,347.7,0.27,0],["back",0,179.7,0.25,0]],"5":[["nodust",0,209,0.45,0],["quick",1,269.5,0.65,0],["skim2",0,270,0.585,0]],"6":[["hard",0,280.5,0.95,0],["long",2.3,354,0.3,0],["dunk",0,233.7,0.29,0]],"7":[["long",2.7,278.5,0.3,0],["back",0,244.3,0.43,0],["hard",0,349.2,0.92,0]],"8":[["dunk",0,53,0.26,0],["hard",0,284.5,0.95,0],["back",0,52.7,0.26,0]],"9":[["hard",0,249,0.95,0],["long",2.2,198,0.35,0],["perfect",0,249.5,0.95,0]],"10":[["back",0,1.6,0.26,0],["long",3.6,8,0.25,0],["dunk",0,359.9,0.27,0]],"11":[["nodust",0,307,0.3,0],["quick",1,291.7,0.75,0],["hard",0,290.5,0.95,0]],"12":[["long",2.6,200.5,0.3,60],["skim2",0,282.8,0.86,0],["dunk",0,205,0.3,240]],"13":[["nodust",0,216.5,0.3,0],["dunk",0,259.9,0.39,840],["skim2",0,265.2,0.3,0]],"14":[["long",2.4,345.5,0.3,1380],["perfect",0,330.5,0.4,1380],["hard",0,263.5,0.95,0]],"15":[["nodust",0,324.5,0.4,0],["dunk",0,204.2,0.3,1680],["back",0,194,0.27,1320]],"16":[["nodust",0,262.5,0.3,360],["long",2.3,262,0.3,360],["hard",0,268,0.95,360]],"17":[["quick",0.6,223.5,0.95,0],["nodust",0,221.5,0.98,0],["soft",0,207.2,0.44,0]],"18":[["quick",1.3,226.5,0.75,0],["nodust",0,225.1,0.78,0],["loop",0,309.5,0.25,0]],"19":[["nodust",0,319.5,0.25,0],["dunk",0,219.3,0.26,0],["quick",2.4,226,0.3,0]],"20":[["quick",0.9,326.5,0.8,0],["nodust",0,331.5,0.5,0],["soft",0,332.7,0.44,0]],"21":[["dunk",0,346.5,0.25,0],["nodust",0,340.4,0.26,0],["back",0,347.5,0.25,0]],"22":[["quick",0.9,270,0.75,960],["hard",0,271.5,0.95,960],["back",0,99.2,0.25,840]],"23":[["quick",1.2,255.5,0.75,0],["perfect",0,219.5,0.65,0],["hard",0,252.5,0.95,0]],"24":[["perfect",0,214.1,0.39,0],["quick",0.8,218.5,0.75,0],["hard",0,217.5,0.95,0]],"25":[["quick",0.6,268,0.7,420],["hard",0,252,0.95,840],["dunk",0,293.28,0.29,840]],"26":[["perfect",0,246.5,0.85,900],["long",2.2,334.5,0.36,900],["hard",0,249.5,0.95,900]],"27":[["quick",0.9,269.5,0.8,0],["hard",0,268.5,0.95,60],["back",0,72,0.25,0]],"28":[["quick",1.6,258.5,0.57,0],["dunk",0,256,0.67,0],["soft",0,250.7,0.44,0]],"29":[["perfect",0,285.2,0.27,0],["quick",1.9,287,0.3,0],["nodust",0,277.6,0.26,0]],"30":[["quick",0.9,268,0.75,1440],["hard",0,270,0.95,1440],["dunk",0,206.2,0.35,0]],"31":[["long",3.1,314.03,0.293,0],["hard",0,313.5,0.95,0],["dunk",0,313.93,0.283,0]],"32":[["dunk",0,284.5,0.88,0],["hard",0,283.9,0.94,0],["loop",0,283.25,0.945,0]],"33":[["pinball",0,291.8,0.28,0],["loop",0,280.3,0.69,0],["dunk",0,281.2,0.61,0]],"34":[["perfect",0,286,0.3,900],["long",2.2,264.5,0.3,1140],["hard",0,282,0.95,0]],"35":[["nodust",0,247,0.5,0],["dunk",0,229.5,0.25,1380],["loop",0,229.5,0.25,1380]],"36":[["boing",0,217.8,0.92,0],["back",0,166.5,0.3,720],["loop",0,182.2,0.34,1080]],"37":[["dunk",0,352,0.3,0],["back",0,0,0.3,0],["loop",0,339,0.4,0]],"38":[["perfect",0,293.5,0.35,0],["quick",0.9,289.5,0.43,0]],"39":[["soft",0,287.5,0.35,0],["quick",1.3,277,0.55,0],["nodust",0,286.2,0.42,0]],"40":[["perfect",0,216,0.4,0],["quick",1.3,219,0.45,0]],"41":[["perfect",0,323,0.55,0],["quick",1,319.8,0.62,0]],"42":[["quick",0.9,301.1,0.64,0],["nodust",0,315.4,0.46,0],["soft",0,316,0.45,0]],"43":[["perfect",0,231.7,0.44,0],["soft",0,229.1,0.41,0],["quick",1.2,234.5,0.5,0]],"44":[["nodust",0,138.5,0.25,0],["back",0,138.5,0.25,0],["dunk",0,130,0.25,0]],"45":[["quick",0.5,228.5,0.75,0],["hard",0,227,0.95,0],["back",0,64.5,0.25,0]],"46":[["perfect",0,209.5,0.3,0],["quick",1.2,215.5,0.35,0],["nodust",0,237,0.26,0]],"47":[["quick",1,264,0.75,0],["perfect",0,226.3,0.26,0],["hard",0,259.5,0.95,0]],"48":[["perfect",0,291.5,0.39,0],["quick",1.5,290.4,0.38,0]],"49":[["perfect",0,289,0.35,0],["quick",1.4,290,0.45,0],["dunk",0,288,0.32,0]],"50":[["perfect",0,222,0.8,0],["quick",0.7,222,0.8,0],["hard",0,222.5,0.95,0]],"51":[["perfect",0,240.5,0.65,0],["quick",0.6,242,0.75,0],["hard",0,242.5,0.95,0]],"52":[["quick",0.9,290,0.7,0],["skim2",0,293.4,0.34,0],["back",0,93.5,0.25,0]],"53":[["skim2",0,258.7,0.75,0],["back",0,130.4,0.26,0],["loop",0,28,0.35,0]],"54":[["long",2.1,212.8,0.31,0],["hard",0,250.5,0.95,0],["dunk",0,340.5,0.3,0]],"55":[["quick",0.9,239,0.55,0],["perfect",0,320.7,0.29,0],["back",0,156.2,0.25,0]],"56":[["nodust",0,335.5,0.3,0],["soft",0,335.5,0.3,0],["long",2.4,335,0.3,0]],"57":[["long",2.2,288,0.3,0],["hard",0,252,0.95,0],["dunk",0,288,0.3,0]],"58":[["nodust",0,304,0.4,0],["back",0,73,0.25,0],["skim2",0,169.5,0.25,0]],"59":[["quick",2.2,317.5,0.31,0],["dunk",0,319.4,0.31,0],["nodust",0,330.5,0.25,0]],"60":[["quick",1,237.5,0.85,0],["nodust",0,217,0.4,0],["hard",0,237.5,0.95,0]],"61":[["quick",1,241,0.8,0],["skim2",0,242.6,0.82,0],["back",0,4,0.35,0]],"62":[["quick",0.6,200.5,0.8,0],["hard",0,198.5,0.95,0],["nodust",0,179.8,0.26,0]],"63":[["perfect",0,342.5,0.65,0],["quick",0.7,341.25,0.723,0],["hard",0,338,0.95,0]],"64":[["quick",0.8,296.5,0.8,0],["hard",0,295,0.95,0],["back",0,24.5,0.25,0]],"65":[["perfect",0,328.5,0.6,0],["quick",0.5,325.5,0.75,0],["hard",0,322.5,0.95,0]],"66":[["perfect",0,211.55,0.485,0],["quick",1.6,211.65,0.485,0]],"67":[["perfect",0,189.1,0.27,0],["quick",0.6,199.5,0.75,0],["hard",0,199,0.95,0]],"68":[["quick",0.7,347.5,0.8,0],["hard",0,345.5,0.95,0],["dunk",0,347.5,0.35,0]],"69":[["long",2.7,188.5,0.3,0],["dunk",0,208,0.362,0],["loop",0,221.8,0.25,0]],"70":[["dunk",0,249.1,0.32,0],["long",2.2,247.7,0.28,0],["loop",0,260.7,0.55,0]],"71":[["boing",0,260.5,0.3,0],["dunk",0,201.2,0.31,0],["back",0,153.2,0.25,0]],"72":[["nodust",0,201,0.26,0],["long",3.1,201,0.26,0],["boing",0,267.3,0.86,0]],"73":[["dunk",0,307,0.4,0],["long",4.3,3,0.25,0],["loop",0,337.5,0.35,0]],"74":[["quick",0.9,321,0.85,0],["hard",0,320.5,0.95,0],["nodust",0,288.4,0.26,0]],"75":[["dunk",0,303.1,0.27,0],["nodust",0,241,0.26,0],["boing",0,243.2,0.46,0]],"76":[["boing",0,233,0.85,0],["quick",0.9,232,0.85,0],["nodust",0,260,0.45,0]],"77":[["perfect",0,256.4,0.29,360],["long",2.7,348.5,0.25,420],["back",0,20,0.25,0]],"78":[["long",2.3,16,0.25,0],["back",0,16,0.25,0],["skim2",0,251.7,0.89,0]],"79":[["long",2.3,211.4,0.26,0],["dunk",0,257.4,0.26,540],["skim2",0,277.4,0.327,420]],"80":[["skim2",0,265,0.9,0],["dunk",0,345,0.3,1800],["loop",0,265,0.25,1800]],"81":[["dunk",0,219.9,0.29,360],["long",4,222.3,0.3,360],["back",0,5.3,0.36,600]],"82":[["quick",1,237,0.8,1080],["dunk",0,328.2,0.25,1080],["skim2",0,251.8,0.94,1080]],"83":[["quick",1,251.3,0.85,360],["hard",0,254,0.95,360],["dunk",0,192.5,0.35,0]],"84":[["nodust",0,57,0.25,0],["back",0,57,0.25,0],["dunk",0,350.3,0.31,0]],"85":[["perfect",0,337,0.45,0],["quick",0.9,335.5,0.45,0],["back",0,90,0.25,0]],"86":[["perfect",0,346,0.35,0],["quick",0.6,340,0.7,0],["hard",0,338.5,0.95,0]],"87":[["perfect",0,231.4,0.33,0],["quick",1.1,243,0.45,0]],"88":[["perfect",0,262,0.35,0],["quick",1.3,263.7,0.43,0]],"89":[["perfect",0,317.3,0.37,0],["quick",2.2,317.5,0.37,0],["nodust",0,330.4,0.32,0]],"90":[["soft",0,318.43,0.433,0],["quick",1.4,315.5,0.45,0],["nodust",0,325.3,0.39,0]],"91":[["long",2.1,307.5,0.4,0],["hard",0,300,0.95,0],["nodust",0,309.4,0.26,0]],"92":[["perfect",0,262,0.6,0],["quick",1.4,262.1,0.61,0],["soft",0,257,0.45,0]],"93":[["quick",1,282.5,0.9,0],["soft",0,292,0.4,0],["nodust",0,291.9,0.38,0]],"94":[["perfect",0,296.4,0.36,0],["quick",1.8,296.4,0.36,0],["nodust",0,305.7,0.27,0]],"95":[["nodust",0,331.5,0.5,0],["dunk",0,231.5,0.25,0],["back",0,58,0.3,360]],"96":[["perfect",0,343.2,0.27,0],["quick",0.7,328,0.8,0],["hard",0,327,0.95,0]],"97":[["perfect",0,227.5,0.85,0],["quick",1,227.6,0.92,0],["hard",0,227.6,0.93,0]],"98":[["quick",1.4,287.4,0.585,0],["nodust",0,284.3,0.7,0],["soft",0,294,0.45,0]],"99":[["perfect",0,313.8,0.45,0],["soft",0,315.2,0.43,0],["quick",1.4,310.3,0.52,0]],"100":[["quick",4.4,246.5,0.3,360],["skim2",0,245.1,0.29,360],["nodust",0,237.3,0.27,180]],"101":[["quick",1.1,267.5,0.75,0],["perfect",0,225.5,0.65,0],["hard",0,266,0.95,0]],"102":[["quick",1.1,268.2,0.79,0],["nodust",0,260,0.4,0],["soft",0,260,0.4,0]],"103":[["quick",1.3,246,0.45,0],["nodust",0,235.5,0.3,0],["perfect",0,247,0.4,0]],"104":[["nodust",0,230.6,0.45,0],["dunk",0,235.5,0.5,0],["long",5.6,235.1,0.49,0]],"105":[["nodust",0,266,0.3,0],["perfect",0,272,0.3,0],["quick",2,265.5,0.4,0]],"106":[["dunk",0,252,0.4,0],["nodust",0,255,0.4,0],["long",6.4,258.6,0.39,0]],"107":[["nodust",0,232.5,0.3,0],["long",3.1,227.3,0.26,0],["dunk",0,229.3,0.28,0]],"108":[["perfect",0,269,0.7,0],["long",2.4,272,0.3,0],["hard",0,265,0.95,0]],"109":[["soft",0,294.5,0.35,0],["quick",1.7,291,0.55,0],["perfect",0,295,0.35,0]],"110":[["dunk",0,251.5,0.5,0],["long",4.5,241.9,0.56,0],["skim2",0,251.7,0.5,0]],"111":[["quick",0.9,271,0.8,480],["hard",0,253,0.95,0],["dunk",0,245.3,0.4,180]],"112":[["nodust",0,290.5,0.5,420],["quick",0.8,261,0.85,0],["dunk",0,257.6,0.25,540]],"113":[["long",2.1,293.63,0.263,360],["perfect",0,293.7,0.26,360],["dunk",0,293.4,0.28,0]],"114":[["dunk",0,203.4,0.29,1080],["loop",0,268.7,0.34,1080],["skim2",0,213.5,0.3,1080]],"115":[["dunk",0,302.1,0.39,0],["skim2",0,214.7,0.39,0],["loop",0,311.2,0.45,0]],"116":[["dunk",0,251.6,0.26,360],["nodust",0,263.5,0.5,360],["quick",1.6,263.5,0.5,360]],"117":[["dunk",0,321,0.25,1020],["skim2",0,262.7,0.36,1020],["loop",0,286.3,0.25,480]],"118":[["nodust",0,316.6,0.26,0],["dunk",0,223.5,0.35,720],["long",4.9,222.1,0.28,480]],"119":[["quick",1,254.5,0.7,0],["perfect",0,286.28,0.36,360],["hard",0,257,0.95,360]],"120":[["nodust",0,266,0.3,0],["dunk",0,245.9,0.26,360],["loop",0,252.5,0.25,300]],"121":[["nodust",0,137.7,0.36,0],["long",4.4,139.1,0.3,0],["dunk",0,151.45,0.392,0]],"122":[["dunk",0,190,0.35,0],["back",0,190,0.35,0],["nodust",0,190,0.35,0]],"123":[["quick",0.7,88,0.85,0],["hard",0,88.5,0.95,0],["nodust",0,101.2,0.26,0]],"124":[["back",0,3,0.35,0],["dunk",0,161.5,0.35,0],["loop",0,0.1,0.36,0]],"125":[["quick",0.8,314,0.5,0],["nodust",0,344,0.36,0],["back",0,347,0.35,0]],"126":[["perfect",0,332.5,0.65,0],["quick",0.4,330,0.8,0],["hard",0,327,0.95,0]],"127":[["quick",0.5,272,0.75,0],["nodust",0,253,0.3,0],["hard",0,271.5,0.95,0]],"128":[["perfect",0,339.9,0.41,0],["long",5.8,340,0.3,0],["loop",0,340.1,0.41,0]],"129":[["quick",0.7,315,0.8,0],["hard",0,315.5,0.95,0],["nodust",0,342.8,0.25,0]],"130":[["perfect",0,284.5,0.4,0],["quick",1.4,283.2,0.44,0]],"131":[["perfect",0,267,0.55,0],["long",2.7,257,0.3,0],["hard",0,269,0.95,0]],"132":[["perfect",0,317,0.3,0],["dunk",0,317.9,0.28,0],["quick",2.3,314.5,0.35,0]],"133":[["perfect",0,269.5,0.32,0],["long",2.4,269.65,0.315,0],["hard",0,266.5,0.95,0]],"134":[["perfect",0,267,0.65,0],["quick",2.2,267,0.7,0]],"135":[["perfect",0,272,0.7,0],["long",2.4,267,0.3,0],["hard",0,272,0.95,0]],"136":[["soft",0,298.7,0.44,0],["quick",1.2,295,0.6,0],["nodust",0,303.5,0.35,0]],"137":[["quick",1.4,297.5,0.45,0],["nodust",0,297.5,0.45,0],["dunk",0,304.4,0.25,0]],"138":[["perfect",0,279.5,0.52,0],["quick",1.6,279.55,0.515,0]],"139":[["quick",1.2,292.5,0.6,0],["soft",0,302.5,0.35,0],["nodust",0,302.5,0.35,0]],"140":[["perfect",0,270.5,0.4,0],["soft",0,270,0.4,0],["quick",1.9,268.3,0.46,0]],"141":[["long",2.3,201.6,0.34,0],["skim3",0,284.2,0.26,0],["back",0,98.1,0.25,0]],"142":[["long",2.3,307.2,0.26,0],["skim2",0,285.4,0.27,0],["dunk",0,216.1,0.26,0]],"143":[["quick",1,290,0.7,0],["skim3",0,295.6,0.37,0],["back",0,104.8,0.25,360]],"144":[["quick",1.1,290.5,0.65,120],["nodust",0,289.5,0.8,120],["hard",0,289,0.95,120]],"145":[["nodust",0,268.5,0.85,0],["long",2.3,299,0.26,360],["hard",0,269,0.95,0]],"146":[["quick",1,283.5,0.8,0],["hard",0,281.5,0.95,0],["skim3",0,256,0.86,60]],"147":[["loop",0,214,0.25,660],["long",7.7,214,0.25,660],["skim2",0,214.7,0.25,660]],"148":[["nodust",0,291.5,0.55,480],["soft",0,189,0.25,120],["dunk",0,189,0.25,120]],"149":[["nodust",0,236,0.45,660],["quick",1.1,292.6,0.75,660],["hard",0,289.1,0.92,0]],"150":[["quick",1,260.5,0.65,360],["perfect",0,333.2,0.3,360],["hard",0,263.5,0.94,360]],"151":[["quick",0.6,173,0.6,0],["soft",0,146.5,0.35,0],["nodust",0,146,0.35,0]],"152":[["perfect",0,267.5,0.6,0],["quick",0.6,268,0.85,0],["hard",0,269,0.95,0]],"153":[["perfect",0,327,0.35,0],["quick",1.8,326.5,0.35,0],["nodust",0,340,0.25,0]],"154":[["perfect",0,341,0.5,0],["quick",0.9,342,0.5,0],["soft",0,336,0.35,0]],"155":[["perfect",0,338,0.45,0],["quick",1.2,336.4,0.47,0],["nodust",0,354,0.35,0]],"156":[["perfect",0,192.5,0.5,0],["soft",0,200,0.35,0],["quick",0.8,190.9,0.57,0]],"157":[["quick",0.8,216.5,0.8,0],["back",0,355,0.4,0],["dunk",0,215.7,0.3,0]],"158":[["perfect",0,310.5,0.5,0],["soft",0,309.5,0.44,0],["quick",1.4,313.5,0.6,0]],"159":[["perfect",0,277,0.4,0],["quick",1.6,276.5,0.4,0]],"160":[["quick",0.9,165.9,0.53,0],["soft",0,152.7,0.44,0],["nodust",0,144,0.4,0]],"161":[["perfect",0,243.5,0.38,0],["quick",1.8,243.5,0.38,0]],"162":[["quick",1.8,239.5,0.4,0],["perfect",0,262.5,0.5,0]],"163":[["dunk",0,100.5,0.4,0],["long",2.8,98.4,0.41,0],["loop",0,96.2,0.4,0]],"164":[["perfect",0,345.2,0.26,1800],["quick",0.8,324,0.65,1800],["hard",0,318.3,0.95,1800]],"165":[["quick",0.9,212,0.65,0],["soft",0,162,0.35,0],["back",0,162,0.35,0]],"166":[["quick",1.2,340.5,0.7,0],["back",0,1,0.55,0],["dunk",0,4.5,0.55,0]],"167":[["perfect",0,90.5,0.5,0],["quick",1.8,90.5,0.5,0]],"168":[["perfect",0,38.33,0.528,0],["skim2",0,38.33,0.528,0],["quick",1.8,37.83,0.528,0]],"169":[["quick",2,187.1,0.45,0],["back",0,187.1,0.45,0],["soft",0,185,0.45,0]],"170":[["perfect",0,188,0.4,0],["quick",1.4,188,0.4,0],["back",0,186.3,0.39,0]],"171":[["quick",2.1,235.5,0.34,600],["perfect",0,235.5,0.35,600]],"172":[["quick",1.7,70.7,0.46,0],["soft",0,71,0.45,0],["dunk",0,65,0.51,0]],"173":[["perfect",0,292.5,0.4,0],["quick",1.8,292.5,0.4,0]],"174":[["perfect",0,89,0.51,0],["quick",1.8,88.8,0.51,0]],"175":[["quick",1.1,338.5,0.72,900],["back",0,1.5,0.55,660],["dunk",0,4,0.55,660]],"176":[["dunk",0,257.7,0.91,0],["pinball",0,252.3,0.95,0],["loop",0,249.8,0.26,0]],"177":[["perfect",0,91.5,0.4,0],["long",2.4,90.53,0.38,0],["hard",0,92.5,0.95,0]],"178":[["pinball",0,278,0.42,0],["long",4.8,276.8,0.382,0],["hard",0,281,0.95,0]],"179":[["pinball",0,332.5,0.8,0],["long",3.3,204.5,0.3,0],["dunk",0,225.7,0.31,0]],"180":[["perfect",0,285.5,0.45,0],["soft",0,286.5,0.44,0],["quick",1.5,277,0.55,0]],"181":[["quick",1.5,324,0.4,0],["back",0,0.4,0.32,0],["dunk",0,190.88,0.348,0]],"182":[["quick",0.9,249,0.6,0],["hard",0,255,0.95,0],["skim2",0,256.3,0.99,0]],"183":[["quick",0.8,272.5,0.8,0],["hard",0,270,0.95,0],["nodust",0,290,0.3,0]],"184":[["long",3.3,333.5,0.35,0],["back",0,179.8,0.39,0],["dunk",0,152,0.35,0]],"185":[["long",2,187.7,0.44,0],["dunk",0,175,0.4,0],["back",0,348.8,0.42,0]],"186":[["soft",0,200.5,0.35,0],["quick",1.1,235.8,0.66,0],["dunk",0,194.5,0.35,0]],"187":[["dunk",0,241.55,0.382,0],["quick",1.4,245,0.4,0],["nodust",0,228,0.3,0]],"188":[["long",2.6,194.8,0.26,0],["perfect",0,194.8,0.26,0]],"189":[["quick",0.8,269,0.7,0],["nodust",0,269.5,0.75,0],["hard",0,268.5,0.95,0]],"190":[["quick",1,276,0.6,0],["nodust",0,274.5,0.75,0],["hard",0,274,0.95,0]],"191":[["perfect",0,294.5,0.3,0],["quick",1.8,288.5,0.4,0],["nodust",0,303.9,0.26,0]],"192":[["perfect",0,269.5,0.3,540],["nodust",0,277.6,0.26,540],["quick",2.8,267.7,0.31,540]],"193":[["quick",2.2,248,0.35,0],["nodust",0,246.5,0.31,0],["perfect",0,238.2,0.26,0]],"194":[["boost",0,241.5,0.5,0],["quick",1,271.5,0.65,0],["hard",0,267.5,0.95,0]],"195":[["perfect",0,278,0.3,0],["quick",0.7,282,0.75,0],["hard",0,281.5,0.95,0]],"196":[["perfect",0,249.1,0.26,0],["quick",1,255,0.45,0]],"197":[["soft",0,271.3,0.42,0],["quick",2.1,265.5,0.5,0],["nodust",0,263.4,0.54,0]],"198":[["nodust",0,293,0.7,0],["quick",0.8,253.5,0.95,0],["soft",0,232.7,0.44,0]],"199":[["perfect",0,281.5,0.3,0],["quick",0.8,278.5,0.7,0],["hard",0,277.6,0.93,0]],"200":[["perfect",0,227,0.31,0],["nodust",0,195,0.25,0],["long",3.2,195,0.25,0]]}/*END*/;
+  const BDEF = {
+    skim2: { ic: '\u25CE', nm: 'Double skim', d: () => 'Skim two worlds, then hole it', sh: () => '2 skims', t: s => s.skim >= 2 },
+    skim3: { ic: '\u25CE', nm: 'Triple skim', d: () => 'Skim three worlds, then hole it', sh: () => '3 skims', t: s => s.skim >= 3 },
+    boing: { ic: '\u25CD', nm: 'Boing!', d: () => 'Bounce off jelly on the way in', sh: () => 'Bounce', t: s => s.bounces >= 1 },
+    pinball: { ic: '\u25CD', nm: 'Pinball', d: () => 'Bounce off jelly three times', sh: () => '3 bounces', t: s => s.bounces >= 3 },
+    warp: { ic: '\u25C9', nm: 'Warp drive', d: () => 'Go through a wormhole on the way', sh: () => 'Wormhole', t: s => s.warps >= 1 },
+    hook: { ic: '\u21BB', nm: 'Hooked', d: () => 'Swing round a hook post', sh: () => 'Hook', t: s => s.hooks >= 1 },
+    boost: { ic: '\u00BB', nm: 'Booster', d: () => 'Fly through a boost ring', sh: () => 'Boost', t: s => s.boosts >= 1 },
+    flip: { ic: '\u21C5', nm: 'Flipper', d: () => 'Hit a gravity switch', sh: () => 'Switch', t: s => s.flips >= 1 },
+    nodust: { ic: '\u2205', nm: 'Dust-free', d: () => 'Hole it without touching any stardust', sh: () => 'No dust', t: s => s.picks > 0 && s.npick === 0 },
+    soft: { ic: '\u2022', nm: 'Feather', d: () => 'Hole it with a gentle pull (45% power or less)', sh: () => 'Soft pull', t: s => s.pow <= 0.45 },
+    hard: { ic: '\u2191', nm: 'Full send', d: () => 'Hole it with a full pull (92% power or more)', sh: () => 'Full pull', t: s => s.pow >= 0.92 },
+    loop: { ic: '\u27F3', nm: 'Loop-the-loop', d: () => 'Turn a full circle on the way in', sh: () => 'Loop', t: s => s.loop },
+    dunk: { ic: '\u2193', nm: 'Slam dunk', d: () => 'Drop into the hole moving down the screen', sh: () => 'Drop in', t: s => s.dunk },
+    back: { ic: '\u21A9', nm: 'Boomerang', d: () => 'Launch away from the hole and still sink it', sh: () => 'Boomerang', t: s => s.back },
+    quick: { ic: '\u23F1', nm: 'Express', d: p => 'Hole it in under ' + p + ' s of flight', sh: p => 'Under ' + p + ' s', t: (s, p) => s.t <= p },
+    long: { ic: '\u221E', nm: 'Scenic route', d: p => 'Fly for ' + p + ' s or more, then hole it', sh: p => p + ' s+', t: (s, p) => s.t >= p },
+    perfect: { ic: '\u2605', nm: 'Perfect', d: () => 'All three stars in one shot', sh: () => '3 stars', t: s => s.three }
+  };
+  const BT = { list: null };
+  function bountiesOf(id) {
+    const raw = BOUNTIES[id];
+    if (raw) return raw.filter(b => BDEF[b[0]]).map(b => ({ type: b[0], p: b[1], wit: b.slice(2) }));
+    return SOL[id] ? [{ type: 'perfect', p: 0, wit: [SOL[id][0], SOL[id][1], SOL[id][2]] }] : [];
+  }
+  const popc = m => { let n = 0; for (; m; m &= m - 1) n++; return n; };
+  function badgeCount() {
+    let got = 0, all = 0;
+    LEVELS.forEach(l => { const n = bountiesOf(l.id).length; all += n; got += popc((save.badges[l.id] | 0) & ((1 << n) - 1)); });
+    return { got, all };
+  }
+  // what a finished shot did, measured the same way as the sweep that picked the bounties
+  function statsOf(w, def, f, wind, ang, pow) {
+    const g = w.goal, ga = Math.atan2(g.cy - def.tee[1], g.cx - def.tee[0]);
+    const da = Math.abs(Math.atan2(Math.sin(ang - ga), Math.cos(ang - ga)));
+    return { win: f.end === 'goal', skim: f.skim, bounces: f.bounces | 0, warps: f.warps | 0, hooks: f.hooks | 0, boosts: popc(f.boosted | 0), flips: f.flips | 0,
+      npick: f.npick, picks: w.picks.length, t: f.n / 240, pow, back: da > Math.PI / 2, loop: Math.abs(wind) >= TAU, dunk: f.vy > 0,
+      three: f.npick === w.picks.length && f.skim > 0 };
+  }
+  function windStep(f, st) {   // heading turned this tick (jelly bounces don't count)
+    const a = Math.atan2(f.vy, f.vx);
+    if (f.bounces === st.pb) { let d = a - st.pa; d = ((d + 3 * Math.PI) % TAU) - Math.PI; st.wind += d; }
+    st.pb = f.bounces; st.pa = a;
+  }
+  function simStats(def, deg, pow, tick) {
+    const w = P.build(def), ang = deg * P.DEG, v = P.launchVel(ang, pow), f = new P.Flight(w, tick, v[0], v[1]);
+    const st = { wind: 0, pb: 0, pa: Math.atan2(f.vy, f.vx) };
+    while (!f.end) { f.step(null); windStep(f, st); }
+    return statsOf(w, def, f, st.wind, ang, pow);
+  }
+  function bountyVerify() {   // debug: every bounty's sample shot must still earn it
+    const bad = [];
+    let n = 0;
+    LEVELS.forEach(l => bountiesOf(l.id).forEach(b => {
+      n++;
+      const s = simStats(l, b.wit[0], b.wit[1], b.wit[2]);
+      if (!s.win || !BDEF[b.type].t(s, b.p)) bad.push(l.id + ':' + b.type);
+    }));
+    return { checked: n, bad };
+  }
+  function bountyOpen(id) { return id <= frontier() && bountiesOf(id).length > 0; }
+  function bountyLeft(id) { const n = bountiesOf(id).length; return n - popc((save.badges[id] | 0) & ((1 << n) - 1)); }
+  function bountyNextIdx(from) {
+    for (let k = 1; k <= LEVELS.length; k++) {
+      const i = (from + k + LEVELS.length) % LEVELS.length, id = i + 1;
+      if (bountyOpen(id) && bountyLeft(id) > 0) return i;
+    }
+    return -1;
+  }
+  function bountyPlay(i) {
+    BT.list = bountiesOf(i + 1);
+    loadCourse(LEVELS[i], 'bounty', i);
+    const left = bountyLeft(i + 1);
+    if (!left) toast('All three badges won here. Play for fun!');
+  }
+  function bountyNext(from) {
+    const i = bountyNextIdx(from);
+    if (i < 0) { toast('Every bounty collected. Legend!'); showScreen('bounty'); return; }
+    bountyPlay(i);
+  }
+  function bountyWin(st) {
+    const id = G.def.id, list = BT.list || [], had = save.badges[id] | 0, fresh = [];
+    list.forEach((b, k) => { if (!(had & (1 << k)) && BDEF[b.type].t(st, b.p)) fresh.push(k); });
+    let m = had;
+    fresh.forEach(k => { m |= 1 << k; });
+    save.badges[id] = m;
+    return { fresh, had };
+  }
+  function bbarHTML() {
+    const id = G.def.id, m = save.badges[id] | 0;
+    return (BT.list || []).map((b, k) => '<button class="chip' + (m & (1 << k) ? ' done' : '') + '" data-k="' + k + '">' + BDEF[b.type].ic + ' ' + esc(BDEF[b.type].sh(b.p)) + '</button>').join('');
+  }
+  function buildBounty() {
+    const c = badgeCount(), fr = frontier();
+    $('bt-total').textContent = c.got + ' / ' + c.all;
+    const ni = bountyNextIdx(-1);
+    $('bt-next').disabled = ni < 0;
+    $('bt-next-sub').textContent = ni < 0 ? 'Every open bounty collected' : 'Course ' + (ni + 1) + ' \u00b7 ' + LEVELS[ni].name;
+    $('bt-list').innerHTML = WORLDS.map((w, wi) => {
+      const ls = galaxyLevels(wi);
+      let got = 0, all = 0;
+      const tiles = ls.map(l => {
+        const list = bountiesOf(l.id), m = save.badges[l.id] | 0, op = bountyOpen(l.id);
+        all += list.length;
+        const pips = list.map((b, k) => '<i' + (m & (1 << k) ? ' class="on"' : '') + '></i>').join('');
+        const g = popc(m & ((1 << list.length) - 1)); got += g;
+        return '<button class="bt' + (list.length && g === list.length ? ' full' : '') + '" data-i="' + (l.id - 1) + '"' + (op ? '' : ' disabled') +
+          ' aria-label="Course ' + l.id + ', ' + g + ' of ' + list.length + ' badges">' + (op ? l.id + '<span class="bp">' + pips + '</span>' : LOCK) + '</button>';
+      }).join('');
+      if (ls[0].id > fr) return '';
+      return '<div class="bgal"><h3>' + w.name + '<span>\uD83C\uDFC5 ' + got + ' / ' + all + '</span></h3><div class="bgrid">' + tiles + '</div></div>';
+    }).join('');
+  }
+
+  // confetti for winners, on its own layer above the menus
+  const confetti = [], cfv = $('confetti'), cfx = cfv ? cfv.getContext('2d') : null;
+  function confettiBurst() {
+    if (reduceMotion || !cfx) return;
+    const cols = ['#ffd84d', '#ff6fa8', '#7df9ff', '#8ff7a0', '#b388ff', '#ffb547'];
+    for (let i = 0; i < 150; i++) {
+      confetti.push({ x: Math.random() * W, y: -10 - Math.random() * H * 0.4, vx: (Math.random() - 0.5) * 90, vy: 60 + Math.random() * 160,
+        r: Math.random() * TAU, vr: (Math.random() - 0.5) * 12, w: 5 + Math.random() * 4, h: 8 + Math.random() * 7, c: cols[i % cols.length] });
+    }
+  }
+  function drawConfetti(dt) {
+    if (!cfx || (!confetti.length && !cfv.dirty)) return;
+    if (cfv.width !== cv.width || cfv.height !== cv.height) { cfv.width = cv.width; cfv.height = cv.height; }
+    cfx.setTransform(1, 0, 0, 1, 0, 0);
+    cfx.clearRect(0, 0, cfv.width, cfv.height);
+    cfv.dirty = confetti.length > 0;
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const p = confetti[i];
+      p.vy += 220 * dt; p.vx *= Math.exp(-dt); p.x += p.vx * dt; p.y += p.vy * dt; p.r += p.vr * dt;
+      if (p.y > H + 20) { confetti[i] = confetti[confetti.length - 1]; confetti.pop(); continue; }
+      cfx.setTransform(DPR, 0, 0, DPR, DPR * p.x, DPR * p.y);
+      cfx.rotate(p.r); cfx.scale(Math.cos(p.r * 1.7), 1);
+      cfx.fillStyle = p.c; cfx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+    }
+  }
+
   function resetShot() {
     G.clock = 0; P.setTime(G.world, 0);
     G.phase = 'aim'; G.flight = null; G.drag = null; G.sink = null; G.pending = null; G.demoShot = false;
@@ -785,15 +1163,26 @@
   }
   function abortShot() {
     if (G.phase === 'fly' && G.demoShot) { G.ghost = G.ghostNew; demoDone(true); return; }
+    const scored = G.mode === 'tour' || G.mode === 'pp' || G.mode === 'rush';
+    if (scored && (G.phase === 'win' || G.phase === 'sink')) return;   // a holed shot is on the card: no replaying it
     if (G.mode === 'tour' && TR.run && TR.run.over) { tourNext(); return; }
+    if (G.mode === 'pp' && PP.run && PP.run.over) { ppAdvance(); return; }
+    if (G.mode === 'rush' && (!RU.run || RU.run.done || RU.run.over)) return;
     if (G.phase === 'fly' && G.mode === 'tour' && TR.run && G.attempts >= tourMax(TR.run.h)) {   // bailing out of the last shot ends the hole
       G.ghost = G.ghostNew; tourOut(); G.phase = 'fail'; G.endT = G.time; G.flight = null; showBanner('Out of shots'); return;
+    }
+    if (G.phase === 'fly' && G.mode === 'pp' && PP.run && G.attempts >= ppMax()) {
+      G.ghost = G.ghostNew; ppOut(); G.phase = 'fail'; G.endT = G.time; G.flight = null; showBanner('Out of shots'); return;
     }
     if (G.phase === 'fly') {
       G.ghost = G.ghostNew; recordDaily('abort');
       if (G.mode === 'voyage') {   // bailing out mid-flight still costs the shot
         vyMiss();
         if (VY.run && VY.run.over) { G.phase = 'fail'; G.endT = G.time; showBanner('Out of lives'); return; }
+      }
+      if (G.mode === 'rush') {   // and costs time in a rush
+        rushMiss();
+        if (RU.run && RU.run.left <= 0) { G.phase = 'fail'; G.endT = G.time; G.flight = null; showBanner('Time!'); return; }
       }
     }
     if (G.mode === 'voyage' && VY.run && VY.run.over) return;
@@ -805,6 +1194,9 @@
     G.flight = new P.Flight(G.world, G.clock, v[0], v[1]);
     G.phase = 'fly'; G.demoShot = !!demo; if (!demo) G.attempts++; G.minGoal = 1e9;
     if (G.mode === 'tour' && TR.run) TR.run.att = G.attempts;
+    if (G.mode === 'pp' && PP.run) PP.run.att = G.attempts;
+    if (G.mode === 'rush' && RU.run) RU.run.att = G.attempts;
+    G.shotAng = ang; G.shotPow = power; G.wst = { wind: 0, pb: 0, pa: Math.atan2(v[1], v[0]) };
     G.trail.length = 0; G.ghostNew = []; G.pickOrder = []; G.dustLine = null;
     if (G.sightOn) { G.sightOn = false; G.sightPts.length = 0; }   // Star Sight lasts for one shot
     AU.play('launch', power); buzz(12);
@@ -855,8 +1247,11 @@
       AU.play('lost'); buzz(20);
     }
     if (G.mode === 'voyage') vyMiss();
+    if (G.mode === 'rush') rushMiss();
     if (G.mode === 'tour' && TR.run && G.attempts >= tourMax(TR.run.h)) tourOut();
-    showBanner(G.mode === 'tour' && TR.run && TR.run.over ? 'Out of shots' : list[(G.attempts - 1) % list.length]);
+    if (G.mode === 'pp' && PP.run && G.attempts >= ppMax()) ppOut();
+    showBanner((G.mode === 'tour' && TR.run && TR.run.over) || (G.mode === 'pp' && PP.run && PP.run.over) ? 'Out of shots'
+      : G.mode === 'rush' && RU.run && RU.run.left <= 0 ? 'Time!' : list[(G.attempts - 1) % list.length]);
     recordDaily(f.end);
     updateHUD();
   }
@@ -909,6 +1304,26 @@
       }
     } else if (G.mode === 'tour') {
       if (TR.run) TR.run.cards[TR.run.h] = G.attempts;
+    } else if (G.mode === 'rush') {
+      if (!RU.run) return;
+      const r = rushWin(n);
+      $('banner-t').textContent = '+' + r.pts;
+      $('banner-s').textContent = [G.attempts === 1 ? 'First try!' : 'Holed', r.sb ? '\u2605'.repeat(n) + ' +' + r.sb : '', r.cb ? 'combo \u00d7' + RU.run.combo + ' +' + r.cb : ''].filter(Boolean).join(' \u00b7 ');
+      const b = $('banner');
+      b.hidden = false; b.classList.remove('show'); void b.offsetWidth; b.classList.add('show');
+      $('hint').hidden = true;
+      pop('+' + r.pts, g.cx, g.cy - 30, '#ffd84d');
+      AU.play('star', Math.min(2, n - 1 + (r.cb ? 1 : 0))); buzz([10, 30, 10]);
+      updateHUD();
+      return;
+    } else if (G.mode === 'pp') {
+      if (PP.run) ppCur().cards[PP.run.h] = G.attempts;
+    } else if (G.mode === 'bounty') {
+      const res = bountyWin(statsOf(G.world, G.def, f, G.wst ? G.wst.wind : 0, G.shotAng, G.shotPow));
+      persist();
+      showWin(got, n, npk, f.npick, res);
+      if (res.fresh.length) setTimeout(() => { AU.play('unlock'); res.fresh.forEach(k => toast('Badge: ' + BDEF[BT.list[k].type].nm + '!')); }, 900);
+      return;
     } else {
       const d = save.daily;
       d.stars = Math.max(d.stars | 0, n); best = d.stars;
@@ -1089,10 +1504,12 @@
     if (G.screen !== 'play' || G.drag) return;
     if (G.mode === 'lab' && LAB.build) { if (!LAB.drag) labDown(e); return; }
     if (G.pending || (G.demo && G.demo.phase === 'watch' && G.phase === 'aim')) return;   // the Ghost is about to shoot
+    if (G.mode === 'rush' && RU.run && RU.run.done) { if (G.phase === 'win' && RU.run.nextAt - G.time < 1.2) RU.run.nextAt = G.time; return; }   // tap to hurry on to the next hole
     if (e.button != null && e.button > 0) return;
     if (G.phase === 'fly' && G.flight && G.flight.n > 50) abortShot();          // tap mid-flight: instant retry
     else if (G.phase === 'fail' && G.mode === 'tour' && TR.run && TR.run.over) { if (G.time - G.endT > 0.6) tourNext(); return; }   // out of shots: on to the next hole
-    else if (G.phase === 'fail' && G.time - G.endT > 0.2 && !(G.mode === 'voyage' && (!VY.run || VY.run.over))) resetShot();   // tap after a miss: retry
+    else if (G.phase === 'fail' && G.mode === 'pp' && PP.run && PP.run.over) { if (G.time - G.endT > 0.6) ppAdvance(); return; }
+    else if (G.phase === 'fail' && G.time - G.endT > 0.2 && !(G.mode === 'voyage' && (!VY.run || VY.run.over)) && !(G.mode === 'rush' && (!RU.run || RU.run.left <= 0))) resetShot();   // tap after a miss: retry
     if (G.phase !== 'aim') return;
     e.preventDefault();
     G.drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, power: 0, ang: -Math.PI / 2, tick: 0 };
@@ -1139,7 +1556,7 @@
   window.addEventListener('keydown', e => {
     if (G.screen !== 'play') return;
     if (e.key === 'r' || e.key === 'R') abortShot();
-    else if (e.key === 'Escape') backFromPlay();
+    else if (e.key === 'Escape') { if (!$('pause').hidden) closePause(); else openPause(); }
   });
 
   // ---------------------------------------------------------------- update
@@ -1148,6 +1565,7 @@
       const f = G.flight;
       EV.length = 0;
       f.step(EV);
+      if (G.wst) windStep(f, G.wst);
       G.clock = f.tick;
       G.cometX = f.x; G.cometY = f.y;
       const gd = Math.hypot(f.x - G.world.goal.cx, f.y - G.world.goal.cy);
@@ -1171,6 +1589,7 @@
   let acc = 0;
   function updatePlay(dt) {
     G.introT += dt;
+    if (G.mode === 'rush') rushTick(dt);
     acc += dt;
     let n = 0;
     while (acc >= K.DT && n < 40) { acc -= K.DT; n++; fixedStep(); }
@@ -1264,6 +1683,7 @@
     if (VY.job) vyPump(VY.waitFor != null ? 24 : 5);
     updateFx(dt);
     render();
+    drawConfetti(dt);
   }
 
   // ---------------------------------------------------------------- render
@@ -2045,7 +2465,9 @@
     const a = t < 0.2 ? t / 0.2 : Math.max(0, 1 - (t - 1.0) / 0.5);
     cx.globalAlpha = a;
     cx.textAlign = 'center'; cx.textBaseline = 'middle';
-    const top = G.mode === 'daily' ? 'Daily #' + DY.dayNumber(G.def.daily) : G.mode === 'voyage' ? 'Voyage \u00b7 Course ' + (G.idx + 1) : 'Course ' + (G.idx + 1);
+    const top = G.mode === 'daily' ? 'Daily #' + DY.dayNumber(G.def.daily) : G.mode === 'voyage' ? 'Voyage \u00b7 Course ' + (G.idx + 1)
+      : G.mode === 'tour' ? 'Hole ' + (G.idx + 1) : G.mode === 'rush' ? 'Comet Rush \u00b7 Hole ' + (RU.run ? RU.run.h : '') : G.mode === 'pp' && PP.run ? ppCur().name + ' \u00b7 Hole ' + (PP.run.h + 1)
+      : G.mode === 'bounty' ? 'Bounty \u00b7 Course ' + (G.idx + 1) : 'Course ' + (G.idx + 1);
     cx.font = '600 16px Fredoka, ui-rounded, system-ui, sans-serif';
     cx.fillStyle = '#a6add6'; cx.fillText(top, K.W / 2, 296);
     cx.font = '700 34px Fredoka, ui-rounded, system-ui, sans-serif';
@@ -2067,7 +2489,8 @@
   }
 
   // ---------------------------------------------------------------- DOM UI
-  const SCREENS = { title: $('s-title'), levels: $('s-levels'), trails: $('s-trails'), daily: $('s-daily'), voyage: $('s-voyage'), tour: $('s-tour') };
+  const SCREENS = { title: $('s-title'), levels: $('s-levels'), trails: $('s-trails'), daily: $('s-daily'), voyage: $('s-voyage'), tour: $('s-tour'),
+    modes: $('s-modes'), rush: $('s-rush'), pp: $('s-pp'), bounty: $('s-bounty') };
   const LAB_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
   const LAB_EDIT = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20l4.5-1 10-10-3.5-3.5-10 10z"/><path d="M13.5 6.5l3.5 3.5"/></svg>';
   const LOCK = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 10V7.5a5 5 0 0 1 10 0V10h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7.5a3 3 0 0 0-6 0z"/></svg>';
@@ -2081,9 +2504,16 @@
     const play = name === 'play';
     $('hud').hidden = !play;
     if (!play && $('pause')) closePause();
-    if (!play) { $('banner').hidden = true; $('win').hidden = true; $('hint').hidden = true; G.drag = null; LAB.drag = null; }
+    if (!play) { $('banner').hidden = true; $('win').hidden = true; $('hint').hidden = true; $('pp-pass').hidden = true; $('b-skip').hidden = true; G.drag = null; LAB.drag = null; }
+    if (play && confetti.length) { confetti.length = 0; cfv.dirty = true; }
+    const bty = play && G.mode === 'bounty';
+    $('bbar').hidden = !bty; document.body.classList.toggle('bty', bty);
     labUI();
     if (name === 'title') buildTitle();
+    else if (name === 'modes') buildModes();
+    else if (name === 'rush') buildRush();
+    else if (name === 'pp') buildPP();
+    else if (name === 'bounty') buildBounty();
     else if (name === 'levels') buildLevels();
     else if (name === 'trails') buildTrails();
     else if (name === 'daily') buildDaily();
@@ -2131,7 +2561,15 @@
     $('b-voyage-sub').textContent = VY.run && !VY.run.over ? 'Voyage in progress: course ' + (VY.run.n + 1) : vb ? 'Endless courses \u00b7 best ' + vb : 'Endless new courses, 3 lives';
     const tg = TOURS.filter((t, i) => save.tour.best['c' + i] && save.tour.best['c' + i].m === 3).length;
     $('b-tour-sub').textContent = TR.run ? 'Round in progress: hole ' + (TR.run.h + 1) : tg ? 'Golf rounds \u00b7 ' + tg + ' of ' + TOURS.length + ' gold' : 'Nine holes against par';
+    $('b-modes-sub').textContent = RU.run ? 'Comet Rush paused \u00b7 ' + fmtClock(RU.run.left) + ' left' : PP.run ? 'Pass & Play round waiting: hole ' + (PP.run.h + 1)
+      : 'Comet Rush \u00b7 Pass & Play \u00b7 Bounties';
     soundIcon();
+  }
+  function buildModes() {
+    const r = save.rush.best | 0, c = badgeCount();
+    $('m-rush-sub').textContent = RU.run ? 'Paused: ' + fmtClock(RU.run.left) + ' left, ' + fmtNum(RU.run.score) + ' pts' : r ? 'Best ' + fmtNum(r) + ' points' : 'Set the first record';
+    $('m-pp-sub').textContent = PP.run ? 'Round waiting: hole ' + (PP.run.h + 1) + ', ' + ppCur().name + '\u2019s turn' : save.pp.rounds ? save.pp.rounds + (save.pp.rounds === 1 ? ' round' : ' rounds') + ' played' : 'Grab a friend';
+    $('m-bounty-sub').textContent = '\uD83C\uDFC5 ' + c.got + ' / ' + c.all + ' badges';
   }
   function soundIcon() {
     const b = $('b-sound');
@@ -2239,6 +2677,35 @@
       $('b-sight').hidden = true; $('b-ghost').hidden = true;
       return;
     }
+    const skipOn = G.mode === 'rush' && !!RU.run && !RU.run.done && (G.phase === 'aim' || G.phase === 'fail') && RU.run.left > 0;
+    $('b-skip').hidden = !skipOn;
+    if (G.mode === 'rush' || G.mode === 'pp' || G.mode === 'bounty') { $('b-sight').hidden = true; $('b-ghost').hidden = true; }
+    if (G.mode === 'rush') {
+      const run = RU.run || RU.last;
+      $('hud-title').textContent = 'Rush \u00b7 ' + G.def.name;
+      if (run) {
+        const low = run.left <= 15;
+        $('hud-sub').innerHTML = '<span' + (low ? ' class="low"' : '') + '>\u23F1 ' + fmtClock(run.left) + '</span>  \u00b7  ' + fmtNum(run.score) + ' pts' +
+          (run.combo > 1 ? '  \u00b7  \u00d7' + run.combo : '') + (npk ? '  \u00b7  \u2726 ' + got + '/' + npk : '');
+      }
+      return;
+    }
+    if (G.mode === 'pp') {
+      const run = PP.run;
+      if (run) {
+        const p = ppCur(), n = Math.min(ppMax(), G.attempts + (G.phase === 'aim' ? 1 : 0));
+        $('hud-title').textContent = p.name + ' \u00b7 Hole ' + (run.h + 1);
+        $('hud-sub').textContent = 'Par ' + run.pars[run.h] + '  \u00b7  Shot ' + Math.max(1, n) + '/' + ppMax() + '  \u00b7  ' + fmtPar(ppTot(p, run)) + (npk ? '  \u00b7  \u2726 ' + got + '/' + npk : '');
+      }
+      return;
+    }
+    if (G.mode === 'bounty') {
+      const id = G.def.id, n = (BT.list || []).length;
+      $('hud-title').textContent = 'Bounty \u00b7 ' + G.def.name;
+      $('hud-sub').textContent = '\uD83C\uDFC5 ' + popc((save.badges[id] | 0) & ((1 << n) - 1)) + '/' + n + '  \u00b7  Shot ' + Math.max(1, G.attempts + (G.phase === 'aim' ? 1 : 0)) + (npk ? '  \u00b7  \u2726 ' + got + '/' + npk : '');
+      $('bbar').innerHTML = bbarHTML();
+      return;
+    }
     if (G.mode === 'voyage') {
       const run = VY.run || VY.lastRun, L = run ? Math.max(0, run.lives) : 0;
       $('hud-sub').innerHTML = '<span class="lives">' + '\u2665'.repeat(L) + '\u2661'.repeat(3 - L) + '</span>  \u00b7  ' +
@@ -2281,6 +2748,8 @@
       else if (G.attempts === 1 && G.mode === 'daily') text = 'Your last path stays faint. Adjust and fire';
       if (G.sightOn) text = 'Star Sight is on: drag to see the whole path';
       else if (G.mode === 'level' && G.attempts >= 3 && !save.sightTip && save.sight > 0) text = 'Stuck? Tap the eye for Star Sight';
+      if (G.mode === 'rush' && RU.run && RU.run.h === 1 && G.attempts === 0) text = 'A miss costs 5 s. Stuck? Skip for 10 s'
+      if (G.mode === 'bounty') text = !save.btTip && G.attempts < 3 ? 'Tap a bounty above to see what it asks' : '';
       if (G.mode === 'lab') text = LAB.build && !LAB.used ? 'Pick a thing below, tap to place it. Tap it again to resize, drag to move' : '';
       if (G.demo && G.demo.phase === 'watch') text = 'Ghost demo: watch the winning shot';
       else if (G.demo && G.demo.phase === 'guide') text = G.world.isMoving ? 'Put your comet on the Ghost. Let go before the ring fills' : 'Drag until your comet sits on the Ghost';
@@ -2296,6 +2765,8 @@
     const run = VY.run;
     const tr = TR.run;
     $('banner-s').textContent = G.mode === 'lab' ? 'Tap to fling again' : G.mode === 'tour' && tr ? (tr.over ? 'You score ' + tr.cards[tr.h] + ' \u00b7 tap for the next hole' : 'Shot ' + G.attempts + ' of ' + tourMax(tr.h) + ' \u00b7 tap to retry')
+      : G.mode === 'rush' && RU.run ? (RU.run.left <= 0 ? 'Time is up' : '\u2212' + RUSH_MISS + ' s \u00b7 tap to retry')
+      : G.mode === 'pp' && PP.run ? (PP.run.over ? ppCur().name + ' scores ' + ppCur().cards[PP.run.h] + ' \u00b7 tap to pass' : 'Shot ' + G.attempts + ' of ' + ppMax() + ' \u00b7 tap to retry')
       : G.mode !== 'voyage' || !run ? 'Tap to retry'
       : run.over ? 'Out of lives' : '\u2665 ' + run.lives + (run.lives === 1 ? ' life' : ' lives') + ' left \u00b7 tap to retry';
     const b = $('banner');
@@ -2304,16 +2775,20 @@
     $('hint').hidden = true;
   }
 
-  function showWin(got, best, npk, npick) {
+  function showWin(got, best, npk, npick, bres) {
     const n = got.filter(Boolean).length;
+    const lbl = ['Holed', null, 'Skim'];
+    for (let i = 0; i < 3; i++) { const sl = $('w-s' + i); sl.hidden = false; if (lbl[i]) sl.querySelector('span').textContent = lbl[i]; }
     $('w-title').textContent = n === 3 ? 'Perfect orbit!' : n === 2 ? 'Great shot!' : 'Holed out!';
     $('w-dust').textContent = npk ? 'Stardust ' + npick + '/' + npk : 'Stardust';
     for (let i = 0; i < 3; i++) $('w-s' + i).classList.remove('on');
     const d = save.daily, run = VY.run;
-    $('w-retry').hidden = G.mode === 'voyage' || G.mode === 'tour';
+    $('w-retry').hidden = G.mode === 'voyage' || G.mode === 'tour' || G.mode === 'pp';
     const tr = TR.run;
     if (G.mode === 'tour' && tr) $('w-title').textContent = tourLabel(G.attempts, tr.pars[tr.h]);
-    $('w-best').textContent = G.mode === 'tour' && tr ? 'Hole ' + (tr.h + 1) + ' of ' + tr.ids.length + ' \u00b7 total ' + fmtPar(tourTotal(tr))
+    if (G.mode === 'pp' && PP.run) $('w-title').textContent = tourLabel(G.attempts, PP.run.pars[PP.run.h]);
+    $('w-best').textContent = G.mode === 'pp' && PP.run ? ppCur().name + ' \u00b7 hole ' + (PP.run.h + 1) + ' of ' + PP.run.ids.length + ' \u00b7 total ' + fmtPar(ppTot(ppCur(), PP.run))
+      : G.mode === 'tour' && tr ? 'Hole ' + (tr.h + 1) + ' of ' + tr.ids.length + ' \u00b7 total ' + fmtPar(tourTotal(tr))
       : G.mode === 'voyage' && run
       ? run.score + (run.score === 1 ? ' course' : ' courses') + ' cleared \u00b7 \u2665 ' + run.lives
       : G.mode === 'daily'
@@ -2322,10 +2797,28 @@
     const next = $('w-next');
     if (G.mode === 'daily') next.textContent = 'Copy result';
     else if (G.mode === 'tour') next.textContent = tr && tr.h + 1 < tr.ids.length ? 'Next hole' : 'Scorecard';
+    else if (G.mode === 'pp') next.textContent = ppNextLabel();
+    else if (G.mode === 'bounty') next.textContent = 'Next bounty';
     else next.textContent = G.idx + 1 < LEVELS.length ? 'Next' : 'Finish';
-    $('w-menu').setAttribute('aria-label', G.mode === 'tour' ? 'Tour screen' : G.mode === 'daily' ? 'Daily screen' : G.mode === 'voyage' ? 'Voyage screen' : 'Course list');
+    $('w-menu').setAttribute('aria-label', G.mode === 'tour' ? 'Tour screen' : G.mode === 'daily' ? 'Daily screen' : G.mode === 'voyage' ? 'Voyage screen' : G.mode === 'pp' ? 'Pass and Play screen' : G.mode === 'bounty' ? 'Bounty board' : 'Course list');
     $('win').hidden = false;
     $('hint').hidden = true;
+    if (bres) {   // bounties: the three slots show this course's badges; new ones pop
+      const list = BT.list || [];
+      $('w-title').textContent = bres.fresh.length ? (bres.fresh.length === 1 ? 'Badge won!' : bres.fresh.length + ' badges won!') : bres.had === (1 << list.length) - 1 ? 'Holed out!' : 'Holed, but no badge';
+      const m = save.badges[G.def.id] | 0;
+      $('w-best').textContent = popc(m & ((1 << list.length) - 1)) + ' of ' + list.length + ' badges on this course' + (bres.fresh.length ? '' : ' \u00b7 try another way in');
+      for (let i = 0; i < 3; i++) {
+        const sl = $('w-s' + i), b = list[i];
+        sl.hidden = !b;
+        if (!b) continue;
+        sl.querySelector('span').textContent = BDEF[b.type].nm;
+        if ((bres.had & (1 << i))) sl.classList.add('on');
+      }
+      bres.fresh.forEach((k, j) => setTimeout(() => { if (G.phase !== 'win') return; $('w-s' + k).classList.add('on'); AU.play('star', j); buzz(8); }, 300 + j * 300));
+      updateHUD();
+      return;
+    }
     got.forEach((on, i) => {
       if (!on) return;
       setTimeout(() => {
@@ -2359,15 +2852,17 @@
     if (G.screen !== 'play') return;
     G.paused = true; G.drag = null; LAB.drag = null;
     const m = G.mode;
-    $('p-sub').textContent = m === 'tour' ? 'Leave and your round waits on the Tour screen.' : m === 'voyage' ? 'Leave and your voyage waits on the Voyage screen.'
+    if (!$('pp-pass').hidden) return;
+    $('p-sub').textContent = m === 'rush' ? 'The clock is stopped. Leave and your rush waits on the Comet Rush screen.' : m === 'pp' ? 'Leave and your round waits on the Pass & Play screen.'
+      : m === 'bounty' ? (BT.list || []).map(b => BDEF[b.type].ic + ' ' + BDEF[b.type].nm + ': ' + BDEF[b.type].d(b.p)).join('\n') : m === 'tour' ? 'Leave and your round waits on the Tour screen.' : m === 'voyage' ? 'Leave and your voyage waits on the Voyage screen.'
       : m === 'daily' ? 'Your shots today are kept.' : m === 'lab' ? 'Your Space Lab build is saved.' : (G.idx + 1) + ' \u00b7 ' + G.def.name;
-    $('p-quit').textContent = m === 'tour' ? 'Tour menu' : m === 'voyage' ? 'Voyage menu' : m === 'daily' ? 'Daily screen' : m === 'lab' ? 'Main menu' : 'Course list';
+    $('p-quit').textContent = m === 'rush' ? 'Comet Rush menu' : m === 'pp' ? 'Pass & Play menu' : m === 'bounty' ? 'Bounty board' : m === 'tour' ? 'Tour menu' : m === 'voyage' ? 'Voyage menu' : m === 'daily' ? 'Daily screen' : m === 'lab' ? 'Main menu' : 'Course list';
     $('p-retry').hidden = G.phase === 'win' || G.phase === 'sink' || (m === 'lab' && LAB.build);
     $('p-retry').textContent = G.phase === 'fly' ? 'Abandon this shot' : 'Restart shot';
     $('pause').hidden = false;
   }
   function closePause() { G.paused = false; $('pause').hidden = true; }
-  function backFromPlay() { $('vy-wait').hidden = true; showScreen(G.mode === 'daily' ? 'daily' : G.mode === 'voyage' ? 'voyage' : G.mode === 'tour' ? 'tour' : G.mode === 'lab' ? 'title' : 'levels'); }
+  function backFromPlay() { $('vy-wait').hidden = true; $('pp-pass').hidden = true; showScreen(G.mode === 'rush' ? 'rush' : G.mode === 'pp' ? 'pp' : G.mode === 'bounty' ? 'bounty' : G.mode === 'daily' ? 'daily' : G.mode === 'voyage' ? 'voyage' : G.mode === 'tour' ? 'tour' : G.mode === 'lab' ? 'title' : 'levels'); }
 
   function click(id, fn) {
     $(id).addEventListener('click', e => { AU.init(); AU.play('ui'); fn(e); });
@@ -2411,10 +2906,57 @@
     if (G.mode === 'daily') { copyResult(); return; }
     if (G.mode === 'voyage') { if (VY.run) vyGo(VY.run.n + 1); else showScreen('voyage'); return; }
     if (G.mode === 'tour') { tourNext(); return; }
+    if (G.mode === 'pp') { ppAdvance(); return; }
+    if (G.mode === 'bounty') { bountyNext(G.idx); return; }
     if (G.idx + 1 < LEVELS.length) startLevel(G.idx + 1);
     else { toast('Every course cleared. Now chase the stars!'); showScreen('levels'); }
   });
-  document.querySelectorAll('.b-back').forEach(b => b.addEventListener('click', () => { AU.play('ui'); showScreen('title'); }));
+  document.querySelectorAll('.b-back').forEach(b => b.addEventListener('click', () => {
+    AU.play('ui');
+    if (G.screen === 'pp') { ppReadInputs(); persist(); }
+    showScreen(G.screen === 'rush' || G.screen === 'pp' || G.screen === 'bounty' ? 'modes' : 'title');
+  }));
+  click('b-modes', () => showScreen('modes'));
+  click('m-rush', () => showScreen('rush'));
+  click('m-pp', () => showScreen('pp'));
+  click('m-bounty', () => showScreen('bounty'));
+  click('r-play', rushStart);
+  click('r-resume', rushResume);
+  click('r-copy', () => { if (RU.last) copyText(rushText(RU.last), 'r-box', 'r-copymsg', 'Result copied'); });
+  click('b-skip', rushSkip);
+  click('pp-resume', () => { if (PP.run) ppTurn(true); });
+  click('pp-again', () => ppStart('again'));
+  click('pp-go', ppGo);
+  click('pp-leave', () => { $('pp-pass').hidden = true; G.paused = false; backFromPlay(); });
+  $('pp-n').addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    AU.init(); AU.play('ui');
+    ppReadInputs(); save.pp.n = +b.dataset.n; persist(); buildPP();
+  });
+  $('pp-names').addEventListener('change', () => { ppReadInputs(); persist(); });
+  $('pp-names').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  $('pp-cups').addEventListener('click', e => {
+    const b = e.target.closest('.cup');
+    if (!b) return;
+    AU.init(); AU.play('ui');
+    const c = b.dataset.c;
+    ppStart(c === 'wild' ? 'wild' : +c.slice(1));
+  });
+  click('bt-next', () => bountyNext(-1));
+  $('bbar').addEventListener('click', e => {
+    const c = e.target.closest('.chip'), b = c && BT.list && BT.list[+c.dataset.k];
+    if (!b) return;
+    AU.init(); AU.play('ui');
+    if (!save.btTip) { save.btTip = true; persist(); updateHint(); }
+    toastQ.length = 0; toast(BDEF[b.type].nm + ': ' + BDEF[b.type].d(b.p) + ((save.badges[G.def.id] | 0) & (1 << +c.dataset.k) ? ' \u2713' : ''));
+  });
+  $('bt-list').addEventListener('click', e => {
+    const b = e.target.closest('.bt');
+    if (!b || b.disabled) return;
+    AU.init(); AU.play('ui');
+    bountyPlay(+b.dataset.i);
+  });
   $('lv-list').addEventListener('click', e => {
     const b = e.target.closest('.ls');
     if (!b || b.disabled) return;
@@ -2441,6 +2983,7 @@
     $('loading').hidden = true;
     if (data.screen === 'play' && data.mode === 'voyage') showScreen('voyage');
     else if (data.screen === 'play' && (data.mode === 'tour' || data.mode === 'lab')) showScreen(data.mode === 'tour' ? 'tour' : 'title');
+    else if (data.screen === 'play' && (data.mode === 'rush' || data.mode === 'pp' || data.mode === 'bounty')) showScreen(data.mode);
     else if (data.screen === 'play') { if (data.mode === 'daily') playDaily(); else startLevel(data.idx | 0); }
     else showScreen(SCREENS[data.screen] ? data.screen : 'title');
     let fresh = 0;
@@ -2462,5 +3005,6 @@
     for (let t = 0; t < sec; t += 1 / 60) { G.time += 1 / 60; if (G.screen === 'play') updatePlay(1 / 60); if (VY.job) vyPump(20); updateFx(1 / 60); }
     render();
   }
-  window.OrbitGolf = { G, VY, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, useGhost, SOL, TR, tourStart, tourNext, LAB, labOpen, labMode, labCode, labParse, showScreen, vyStart, vyPump };
+  window.OrbitGolf = { G, VY, startLevel, playDaily, launch, resetShot, abortShot, advance, save, useSight, useGhost, SOL, TR, tourStart, tourNext, LAB, labOpen, labMode, labCode, labParse, showScreen, vyStart, vyPump,
+    RU, rushStart, rushNext, rushSkip, rushResume, PP, ppStart, ppGo, ppAdvance, ppTurn, BT, BOUNTIES, BDEF, bountiesOf, bountyPlay, bountyNext, bountyVerify, simStats, badgeCount, confettiBurst };
 })();
