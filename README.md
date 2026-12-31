@@ -2,7 +2,7 @@
 
 One shot. Bend it in. Drag back and release to fling a comet through gravity wells into a black hole.
 
-200 courses across 23 galaxies, plus:
+220 courses across 25 galaxies, plus:
 - Daily Course: the same course for everyone each day
 - Voyage: an endless run of brand-new courses with 3 lives
 - Tour: nine-hole golf rounds against par, with medals
