@@ -6,6 +6,13 @@
 <title>Orbit Golf</title>
 <meta name="claude:search" content="Orbit Golf is a one-thumb space golf game: drag back and release to fling a glowing comet through gravity wells, around planets and suns, through wormholes and off repulsor fields into a black hole, in one shot. Two hundred courses in twenty-three galaxies with three stars each, an endless Voyage mode, a shared Daily Course with a copyable result, and unlockable comet trails. A physics slingshot puzzle in the spirit of mini golf and orbital mechanics games.">
 <meta name="theme-color" content="#07071a">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Orbit Golf">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
@@ -144,6 +151,9 @@ body.aiming #hint{transition:opacity .15s}
 .btn.voy .vy-t{font-size:20px;font-weight:700;line-height:1.1}
 .btn.voy small{font-size:13px;color:var(--dim);font-weight:500}
 .btn.voy.tour{border-color:rgba(120,240,150,.6);background:linear-gradient(90deg,rgba(60,200,110,.2),rgba(255,200,80,.16));box-shadow:0 0 18px rgba(90,230,140,.18)}
+#pause{position:fixed;inset:0;display:grid;place-items:center;padding:20px;background:rgba(5,4,20,.62);backdrop-filter:blur(3px);z-index:20}
+#pause .card{max-width:360px;text-align:center;animation:up .3s cubic-bezier(.2,1.3,.4,1)}
+.pacts{display:flex;flex-direction:column;gap:10px;margin-top:14px}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .row2 .btn.voy small{font-size:12px}
 .btn.voy.lab{border-color:rgba(255,140,200,.6);background:linear-gradient(90deg,rgba(255,110,180,.18),rgba(120,140,255,.18));box-shadow:0 0 18px rgba(255,130,200,.16)}
@@ -196,6 +206,8 @@ body.aiming #hint{transition:opacity .15s}
   <button id="b-retry" class="icon" aria-label="Retry"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg></button>
 </div>
 <div id="hint" hidden></div>
+<div id="pause" hidden><div class="card"><h3>Paused</h3><p id="p-sub"></p>
+  <div class="pacts"><button id="p-resume" class="big">Resume</button><button id="p-retry" class="btn">Restart shot</button><button id="p-quit" class="btn">Course list</button></div></div></div>
 <div id="lab-bar" hidden>
   <div class="lab-top"><span id="lab-count"></span><button id="lab-clear" class="lp">Clear</button><button id="lab-share" class="lp gold">Copy link</button></div>
   <textarea id="lab-box" class="copybox" rows="2" readonly hidden></textarea>
@@ -354,13 +366,21 @@ body.aiming #hint{transition:opacity .15s}
 <div id="vy-wait" hidden><b>Charting a new course</b><span>Voyage</span></div>
 
 <script src="physics.js"></script>
+<script src="mech.js"></script>
 <script src="forge.js"></script>
 <script src="levels2.js"></script>
 <script src="levels3.js"></script>
+<script src="levels4.js"></script>
 <script src="levels.js"></script>
 <script src="daily.js"></script>
 <script src="audio.js"></script>
 <script src="solutions.js"></script>
 <script src="game.js"></script>
+<script>
+  // installable app: offline play once loaded (only on a real web host, not inside a preview frame)
+  if ('serviceWorker' in navigator && /^https:$|^http:$/.test(location.protocol) && (location.hostname.endsWith('github.io') || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => null); });
+  }
+</script>
 </body>
 </html>

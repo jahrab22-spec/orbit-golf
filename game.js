@@ -3,7 +3,9 @@
   'use strict';
   const P = window.OGPhys, K = P.K, DY = window.OGDaily, AU = window.OGAudio, FG = window.OGForge;
   const LEVELS = window.OGLevels.levels, WORLDS = window.OGLevels.worlds;
-  const SOL = window.OGSolutions || {};   // one 3-star shot per course, for the Ghost demo
+  const SOL = window.OGSolutions || {};
+  // extension point for mech.js (new mechanics): { draws: [fn(cx, w, fl, time, H)], events: { name: fn(ev, f, H) } }
+  const MECH = window.OGMech = window.OGMech || { draws: [], events: {} };   // one 3-star shot per course, for the Ghost demo
   const $ = id => document.getElementById(id);
   const TAU = Math.PI * 2;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -1073,8 +1075,11 @@
         spawn(ev.x, ev.y, ux * k + (Math.random() - 0.5) * 50, uy * k + (Math.random() - 0.5) * 50, 0.35 + Math.random() * 0.3, 1.3 + Math.random() * 1.4, HOOKC, 3);
       }
       AU.play('tick', 1);
-    }
+    } else if (MECH.events[ev.e]) MECH.events[ev.e](ev, f, MH);
   }
+  // helpers handed to mech.js
+  const MH = { pop: (...a) => pop(...a), burst: (...a) => burst(...a), spawn: (...a) => spawn(...a), ring: o => rings.push(Object.assign({ t: 0 }, o)),
+    play: (n, x) => AU.play(n, x), buzz: p => buzz(p), shake: v => { G.shake = Math.max(G.shake, v); }, now: () => G.time, TAU, lerp, clamp };
 
   // ---------------------------------------------------------------- input
   function maxPull() { return clamp(0.36 * Math.min(W, H), 110, 190); }
@@ -1255,7 +1260,7 @@
     G.time += dt;
     const aiming = G.screen === 'play' && !!G.drag && G.drag.power >= K.MIN_POWER;   // hints fade while you aim, so nothing on the course is hidden
     if (aiming !== wasAiming) { wasAiming = aiming; document.body.classList.toggle('aiming', aiming); }
-    if (G.screen === 'play') updatePlay(dt); else updateMenu(dt);
+    if (G.screen === 'play') { if (!G.paused) updatePlay(dt); } else updateMenu(dt);
     if (VY.job) vyPump(VY.waitFor != null ? 24 : 5);
     updateFx(dt);
     render();
@@ -1348,6 +1353,7 @@
     for (let i = 0; i < w.boosts.length; i++) drawBoost(w.boosts[i], time, fl && (fl.boosted & (1 << i)));
     if (w.switches && w.switches.length) drawSwitches(w, fl ? fl.sw : 0, time);
     if (w.hooks && w.hooks.length) drawHooks(w, fl, time);
+    for (const fn of MECH.draws) fn(cx, w, fl, time, MH);
     for (let i = 0; i < w.bodies.length; i++) drawBody(w.bodies[i], i, time);
     if (w.flipb && w.flipb.length) drawFlips(w, fl ? fl.sw : 0, time);
     drawGoal(w.goal, time);
@@ -2074,6 +2080,7 @@
     for (const k in SCREENS) SCREENS[k].hidden = k !== name;
     const play = name === 'play';
     $('hud').hidden = !play;
+    if (!play && $('pause')) closePause();
     if (!play) { $('banner').hidden = true; $('win').hidden = true; $('hint').hidden = true; G.drag = null; LAB.drag = null; }
     labUI();
     if (name === 'title') buildTitle();
@@ -2347,6 +2354,19 @@
     toastTimer = setTimeout(() => { toastQ.shift(); showToast(); }, 2200);
   }
 
+  // the burger menu pauses instead of leaving: the course clock stops until you choose
+  function openPause() {
+    if (G.screen !== 'play') return;
+    G.paused = true; G.drag = null; LAB.drag = null;
+    const m = G.mode;
+    $('p-sub').textContent = m === 'tour' ? 'Leave and your round waits on the Tour screen.' : m === 'voyage' ? 'Leave and your voyage waits on the Voyage screen.'
+      : m === 'daily' ? 'Your shots today are kept.' : m === 'lab' ? 'Your Space Lab build is saved.' : (G.idx + 1) + ' \u00b7 ' + G.def.name;
+    $('p-quit').textContent = m === 'tour' ? 'Tour menu' : m === 'voyage' ? 'Voyage menu' : m === 'daily' ? 'Daily screen' : m === 'lab' ? 'Main menu' : 'Course list';
+    $('p-retry').hidden = G.phase === 'win' || G.phase === 'sink' || (m === 'lab' && LAB.build);
+    $('p-retry').textContent = G.phase === 'fly' ? 'Abandon this shot' : 'Restart shot';
+    $('pause').hidden = false;
+  }
+  function closePause() { G.paused = false; $('pause').hidden = true; }
   function backFromPlay() { $('vy-wait').hidden = true; showScreen(G.mode === 'daily' ? 'daily' : G.mode === 'voyage' ? 'voyage' : G.mode === 'tour' ? 'tour' : G.mode === 'lab' ? 'title' : 'levels'); }
 
   function click(id, fn) {
@@ -2357,7 +2377,10 @@
   click('b-trails', () => showScreen('trails'));
   click('b-daily', () => showScreen('daily'));
   click('b-sound', () => { save.muted = !save.muted; AU.setMuted(save.muted); persist(); soundIcon(); });
-  click('b-menu', backFromPlay);
+  click('b-menu', openPause);
+  click('p-resume', closePause);
+  click('p-retry', () => { closePause(); abortShot(); });
+  click('p-quit', () => { closePause(); backFromPlay(); });
   click('b-retry', abortShot);
   $('b-sight').addEventListener('click', () => { AU.init(); useSight(); });
   $('b-ghost').addEventListener('click', () => { AU.init(); useGhost(); });

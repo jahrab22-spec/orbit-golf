@@ -9,10 +9,11 @@
 (function (root, factory) {
   const need = f => { try { return require(f); } catch (e) { return null; } };
   const api = factory(root.OGLevels2 || (typeof require === 'function' ? require('./levels2.js') : null),
-    root.OGLevels3 || (typeof require === 'function' ? need('./levels3.js') : null));
+    root.OGLevels3 || (typeof require === 'function' ? need('./levels3.js') : null),
+    root.OGLevels4 || (typeof require === 'function' ? need('./levels4.js') : null));
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.OGLevels = api;
-})(typeof self !== 'undefined' ? self : this, function (more, more3) {
+})(typeof self !== 'undefined' ? self : this, function (more, more3, more4) {
   'use strict';
 
   function wall(y, x0, x1, r, step) {
@@ -329,7 +330,7 @@
   ];
 
   const SIZES = [8, 8, 8, 6, 6];   // courses per galaxy
-  [more, more3].forEach(m => {   // courses 37 to 100 (levels2.js, forged) and 101 to 200 (levels3.js, course agents)
+  [more, more3, more4].forEach(m => {   // 37-100 levels2.js (forged), 101-200 levels3.js and 201+ levels4.js (course agents)
     if (!m) return;
     worlds.push(...m.worlds);
     levels.push(...m.levels);
