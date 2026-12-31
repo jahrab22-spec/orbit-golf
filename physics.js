@@ -26,6 +26,8 @@
     WORM_R: 16,
     SWITCH_R: 16,            // gravity switch reach
     HOOK_R: 26,              // default hook post reach (the comet swings round at this radius)
+    PHASE_R: 16,             // phase ring reach
+    CANNON_R: 17,            // cannon mouth reach
     SOFT2: 64
   };
   const DENSITY = { planet: 4860, sun: 6480, moon: 4680 };
@@ -59,7 +61,7 @@
     const w = {
       def, tee: def.tee.slice(), bodies: [], solid: [], pull: [], moving: [], pulsars: [],
       fields: [], nebulae: [], pads: [], keys: [], gates: [], boosts: [], worms: [], arcs: [], picks: [], goal: null,
-      winds: [], switches: [], flipb: [], hooks: []
+      winds: [], switches: [], flipb: [], hooks: [], phases: [], sgates: [], cannons: []
     };
     (def.bodies || []).forEach(d => w.bodies.push(mkBody(d)));
     (def.belts || []).forEach((bt, bi) => {
@@ -122,7 +124,24 @@
     // hook posts [x, y, turn in degrees, reach]: the comet catches the post, swings round it at the same speed
     // and lets go once its heading has turned by exactly 'turn', the way it was already curling. Once a shot
     (def.hooks || []).forEach(p => w.hooks.push({ x: p[0], y: p[1], turn: (p[2] != null ? p[2] : 180) * DEG, r: p[3] || K.HOOK_R }));
-    w.isMoving = w.moving.length > 0 || w.pulsars.length > 0 || w.arcs.some(a => a.spin);
+    // phase rings [x, y, seconds, reach]: fly through one and the comet turns ghostly for that long (default 1.2 s): it passes
+    // through planets, suns, moons, rocks, jelly, pads, shields and laser gates. Gravity still pulls. A body you ghost
+    // through can't give a skim that shot. If it wears off inside something, you crash. Once a shot each
+    (def.phases || []).forEach(p => w.phases.push({ x: p[0], y: p[1], n: Math.max(1, Math.round((p[2] || 1.2) / K.DT)), r: p[3] || K.PHASE_R }));
+    // speed gates [x0, y0, x1, y1, factor]: cross the line either way and your speed is multiplied by factor
+    // (2 = overdrive, 0.5 = brake), heading unchanged. Once a shot each
+    (def.sgates || []).forEach(p => {
+      const dx = p[2] - p[0], dy = p[3] - p[1];
+      w.sgates.push({ x0: p[0], y0: p[1], x1: p[2], y1: p[3], dx, dy, l2: dx * dx + dy * dy || 1, f: p[4] != null ? p[4] : 2 });
+    });
+    // cannons [x, y, aim in degrees, speed, spin in deg/s, hold in s, reach]: fly into the mouth and the barrel holds you for
+    // 'hold' (default 0.5 s), then fires you the way it points at 'speed' (default 300). A spinning barrel fires
+    // wherever it points at that moment. Once a shot each
+    (def.cannons || []).forEach(p => w.cannons.push({
+      x: p[0], y: p[1], a: (p[2] || 0) * DEG, s: p[3] || 300, spin: (p[4] || 0) * DEG,
+      n: Math.max(1, Math.round((p[5] != null ? p[5] : 0.5) / K.DT)), rot: (p[2] || 0) * DEG, r: p[6] || K.CANNON_R
+    }));
+    w.isMoving = w.moving.length > 0 || w.pulsars.length > 0 || w.arcs.some(a => a.spin) || w.cannons.some(c => c.spin);
     setTime(w, 0);
     if (w.flipb.length) applyFlips(w, 0);
     return w;
@@ -168,6 +187,8 @@
       else if (a.at != null) { a.cx = w.bodies[a.at].cx; a.cy = w.bodies[a.at].cy; }
       a.rot = a.p + a.spin * t;
     }
+    const Cn = w.cannons;
+    if (Cn) for (let i = 0; i < Cn.length; i++) Cn[i].rot = Cn[i].a + Cn[i].spin * t;
   }
 
   const A = [0, 0];
@@ -211,6 +232,7 @@
     this.inWorm = null; this.inField = 0; this.inNeb = 0; this.bounces = 0;
     this.keys = 0; this.boosted = 0; this.warps = 0;
     this.sw = 0; this.flips = 0; this.inWind = 0; this.hk = null; this.hooked = 0; this.hooks = 0;
+    this.phT = 0; this.phUsed = 0; this.sgUsed = 0; this.cn = null; this.cnUsed = 0;
     setTime(w, tick0 * K.DT);
     if (w.flipb.length) applyFlips(w, 0);
     accel(w, this.x, this.y);
@@ -219,8 +241,9 @@
 
   Flight.prototype.step = function (ev) {
     if (this.end) return;
-    const w = this.w, dt = K.DT, cr = K.COMET_R;
+    const w = this.w, dt = K.DT, cr = K.COMET_R, ox = this.x, oy = this.y;
     if (this.hk) this.ride(ev);   // swinging round a hook post
+    else if (this.cn) this.hold(ev);   // loaded in a cannon
     else {
       this.x += this.vx * dt + 0.5 * this.ax * dt * dt;
       this.y += this.vy * dt + 0.5 * this.ay * dt * dt;
@@ -246,6 +269,35 @@
       } else this.inNeb &= ~bit;
     }
 
+    // phase rings: count down, then catch
+    if (this.phT) { this.phT--; if (!this.phT && ev) ev.push({ e: 'phaseoff', x, y }); }
+    const Ph = w.phases;
+    for (let i = 0; i < Ph.length; i++) {
+      const o = Ph[i], bit = 1 << i;
+      if (this.phUsed & bit) continue;
+      const qx = x - o.x, qy = y - o.y;
+      if (qx * qx + qy * qy < o.r * o.r) {
+        this.phUsed |= bit; this.phT = o.n;
+        if (ev) ev.push({ e: 'phase', o, x, y });
+      }
+    }
+    const ph = this.phT > 0;
+
+    // speed gates: did this tick's move cross the line?
+    const Sg = w.sgates;
+    for (let i = 0; i < Sg.length; i++) {
+      const g = Sg[i], bit = 1 << i;
+      if (this.sgUsed & bit) continue;
+      const s0 = (ox - g.x0) * g.dy - (oy - g.y0) * g.dx, s1 = (x - g.x0) * g.dy - (y - g.y0) * g.dx;
+      if ((s0 < 0) === (s1 < 0) || s0 === s1) continue;
+      const t = s0 / (s0 - s1), ix = ox + (x - ox) * t, iy = oy + (y - oy) * t;
+      const u = ((ix - g.x0) * g.dx + (iy - g.y0) * g.dy) / g.l2, m = cr / Math.sqrt(g.l2);
+      if (u < -m || u > 1 + m) continue;
+      this.sgUsed |= bit;
+      this.vx *= g.f; this.vy *= g.f;
+      if (ev) ev.push({ e: 'speedgate', g, x, y, f: g.f });
+    }
+
     // the hole
     const g = w.goal;
     let dx = x - g.cx, dy = y - g.cy;
@@ -258,6 +310,10 @@
       dx = x - b.cx; dy = y - b.cy;
       const d2 = dx * dx + dy * dy, rr = b.cr + cr;
       if (d2 < rr * rr) {
+        if (ph) {   // ghosting through: no crash, and no skim from this body this shot
+          if (b.sk && b.si < 30) { this.band &= ~(1 << b.si); this.skimmed |= 1 << b.si; }
+          continue;
+        }
         if (b.bnc) {
           const d = Math.sqrt(d2) || 1e-6, nx = dx / d, ny = dy / d, vn = this.vx * nx + this.vy * ny;
           this.x = x = b.cx + nx * (rr + 0.05); this.y = y = b.cy + ny * (rr + 0.05);
@@ -285,7 +341,7 @@
       let t = ((x - p.x0) * sx + (y - p.y0) * sy) / l2;
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       const qx = p.x0 + sx * t, qy = p.y0 + sy * t, ex = x - qx, ey = y - qy, rr = p.r + cr, e2 = ex * ex + ey * ey;
-      if (e2 < rr * rr) {
+      if (e2 < rr * rr && !ph) {
         const d = Math.sqrt(e2) || 1e-6, nx = ex / d, ny = ey / d, vn = this.vx * nx + this.vy * ny;
         this.x = x = qx + nx * (rr + 0.05); this.y = y = qy + ny * (rr + 0.05);
         if (vn < 0) { this.vx -= (1 + p.e) * vn * nx; this.vy -= (1 + p.e) * vn * ny; }
@@ -303,7 +359,7 @@
       let t = ((x - p.x0) * sx + (y - p.y0) * sy) / l2;
       t = t < 0 ? 0 : t > 1 ? 1 : t;
       const ex = x - (p.x0 + sx * t), ey = y - (p.y0 + sy * t), rr = K.GATE_W + cr;
-      if (ex * ex + ey * ey < rr * rr) { this.end = 'zap'; this.hit = p; return; }
+      if (ex * ex + ey * ey < rr * rr && !ph) { this.end = 'zap'; this.hit = p; return; }
     }
 
     // keys
@@ -343,7 +399,7 @@
 
     // hook posts: catch, then ride (see ride)
     const Hk = w.hooks;
-    if (!this.hk) {
+    if (!this.hk && !this.cn) {
       for (let i = 0; i < Hk.length; i++) {
         const o = Hk[i], bit = 1 << i;
         if (this.hooked & bit) continue;
@@ -359,6 +415,23 @@
           this.x = x = o.x + o.r * Math.cos(a0); this.y = y = o.y + o.r * Math.sin(a0);
           this.vx = -Math.sin(a0) * sg * v; this.vy = Math.cos(a0) * sg * v;
           if (ev) ev.push({ e: 'hook', o, sg, x, y });
+          break;
+        }
+      }
+    }
+
+    // cannons: catch, then hold (see hold)
+    const Cn = w.cannons;
+    if (!this.hk && !this.cn) {
+      for (let i = 0; i < Cn.length; i++) {
+        const o = Cn[i], bit = 1 << i;
+        if (this.cnUsed & bit) continue;
+        const qx = x - o.x, qy = y - o.y;
+        if (qx * qx + qy * qy < o.r * o.r) {
+          this.cnUsed |= bit;
+          this.cn = { o, i, left: o.n, v: Math.sqrt(this.vx * this.vx + this.vy * this.vy) };
+          this.x = x = o.x; this.y = y = o.y; this.vx = 0; this.vy = 0;
+          if (ev) ev.push({ e: 'cannon', o, x, y });
           break;
         }
       }
@@ -390,7 +463,7 @@
             if (ex * ex + ey * ey < half * half) hitArc = true;
           }
         }
-        if (hitArc) { this.end = 'crash'; this.hit = a; return; }
+        if (hitArc && !ph) { this.end = 'crash'; this.hit = a; return; }
       }
     }
 
@@ -457,6 +530,21 @@
       if (w.flipb.length) applyFlips(w, this.sw);
       accel(w, this.x, this.y); this.ax = A[0]; this.ay = A[1];
       if (ev) ev.push({ e: 'unhook', o, x: this.x, y: this.y });
+    }
+  };
+
+  /* Sit in a cannon barrel, gravity ignored, then fire along the barrel. */
+  Flight.prototype.hold = function (ev) {
+    const w = this.w, h = this.cn, o = h.o, dt = K.DT;
+    this.tick++; this.n++;
+    setTime(w, this.tick * dt);
+    if (--h.left <= 0) {
+      this.cn = null;
+      const a = o.rot;
+      this.vx = Math.cos(a) * o.s; this.vy = Math.sin(a) * o.s;
+      if (w.flipb.length) applyFlips(w, this.sw);
+      accel(w, this.x, this.y); this.ax = A[0]; this.ay = A[1];
+      if (ev) ev.push({ e: 'cannonfire', o, x: this.x, y: this.y, a });
     }
   };
 

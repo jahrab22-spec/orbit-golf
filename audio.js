@@ -156,6 +156,30 @@
       tone('sine', 165, 495, 0.24, 0.1, 0.02);
       noise('bandpass', 3200, 1300, 0.12, 0.06, 0, 5);
     },
+    phase() {   // phase ring: a shimmering detuned chord that slides up and thins out
+      [0, 7, 12].forEach((n, i) => { tone('sine', note(n), note(n + 5), 0.5, 0.06, i * 0.03, 0.04); tone('sine', note(n) * 1.012, note(n + 5) * 1.012, 0.5, 0.04, i * 0.03, 0.04); });
+      noise('highpass', 6000, 3000, 0.4, 0.04);
+    },
+    phaseoff() { tone('triangle', note(12), note(0), 0.18, 0.07); noise('bandpass', 900, 400, 0.08, 0.06, 0.02, 3); },
+    overdrive() {   // speed gate x2: a revving zip up
+      tone('sawtooth', 180, 1400, 0.22, 0.06);
+      tone('square', 360, 2000, 0.16, 0.025, 0.03);
+      noise('bandpass', 800, 6000, 0.25, 0.18, 0, 2);
+    },
+    brake() {   // speed gate x0.5: a soft air-brake sigh down
+      tone('sawtooth', 700, 160, 0.3, 0.05);
+      noise('lowpass', 3000, 300, 0.35, 0.16, 0, 0.8);
+    },
+    cannonload() {   // into the barrel: a hollow clunk and a ratchet
+      tone('sine', 220, 110, 0.12, 0.18);
+      noise('bandpass', 600, 300, 0.1, 0.12, 0, 4);
+      [0, 1, 2].forEach(i => noise('bandpass', 2500 + i * 400, 2000, 0.03, 0.05, 0.1 + i * 0.08, 8));
+    },
+    cannon() {   // fire: a thump and a whoosh
+      tone('sine', 120, 40, 0.35, 0.45);
+      noise('lowpass', 2400, 200, 0.4, 0.4);
+      noise('bandpass', 600, 3500, 0.3, 0.12, 0.03, 1.5);
+    },
     life() { tone('triangle', note(7), note(12), 0.2, 0.1); tone('sine', note(19), 0, 0.4, 0.06, 0.12); },
     gameover() { [7, 4, 0, -5].forEach((n, i) => tone('triangle', note(n), 0, 0.45, 0.1, i * 0.16)); },
     ui() { tone('triangle', 660, 520, 0.06, 0.07); },
